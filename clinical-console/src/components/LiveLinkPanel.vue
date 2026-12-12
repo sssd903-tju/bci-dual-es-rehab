@@ -16,12 +16,13 @@ async function clear() {
 <template>
   <header>
     <div class="instruments">
-      <div><AudioWaveform/><span>超微脑电流<small>{{!hw?'—':hw.eeg_source==='synthetic'?'合成 EEG':'UltraMicro'}} · {{!connected?'未知':snapshot?.engine.paused?'已暂停':hw?.eeg_connected?'采集中':'待机'}}</small></span></div>
+      <div><AudioWaveform/><span>脑电采集<small>{{!hw?'—':hw.eeg_source==='synthetic'?'合成 EEG':'UltraMicro'}} · {{!connected?'未知':snapshot?.engine.paused?'已暂停':hw?.eeg_connected?'采集中':'待机'}}</small></span></div>
       <div><Activity/><span>{{hw?.sample_rate ?? '—'}} Hz<small>{{hw?.channels.length ?? '—'}} 通道采样</small></span></div>
       <div><Zap/><span>双模式刺激器<small>{{hw?.stimulator_mode==='mock'?'模拟':'—'}} · {{!connected?'状态未知':hw?.output_active?'输出中':'无输出'}}</small></span></div>
-      <div><ShieldCheck/><span>安全互锁看门狗<small :class="!connected?'warn':hw?.estop_latched?'red':hw?.watchdog_ok?'ok':''">
+      <div><ShieldCheck/><span>安全看门狗<small :class="!connected?'warn':hw?.estop_latched?'red':hw?.watchdog_ok?'ok':''">
         {{!connected?'连接中断':hw?.estop_latched?'急停锁定':hw?.watchdog_ok?'心跳正常':'待机'}}
       </small></span></div>
+      <span class="badge simulation">科研模拟</span>
       <button class="danger" @click="emergencyStop"><OctagonAlert/>急停 E-Stop</button>
     </div>
     <div v-if="unconfirmed && !hw?.estop_latched" class="alert" role="alert">急停未获确认，请检查桥服务连接并重试。</div>

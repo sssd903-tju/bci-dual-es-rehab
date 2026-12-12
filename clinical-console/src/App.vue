@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Activity, Archive, ArchiveRestore, BrainCircuit, ClipboardList, FolderHeart, LayoutDashboard, Pencil, Plus, Radio, Settings2, X } from 'lucide-vue-next'
+import { Activity, Archive, ArchiveRestore, ClipboardList, FolderHeart, LayoutDashboard, Pencil, Plus, Radio, Settings2, X } from 'lucide-vue-next'
 import { busy, connect, connected, disconnect, error, patient, patients, refreshHistory, savePatient, selected, snapshot } from './services/consoleStore'
 import { parsePoints, sideName, type PatientProfile, type Side } from './types/protocol'
+import { standby } from './services/standby'
+import BrandMark from './components/BrandMark.vue'
+import StartupSplash from './components/StartupSplash.vue'
 import LiveLinkPanel from './components/LiveLinkPanel.vue'
 import SessionControlView from './views/SessionControlView.vue'
 import SignalCalibrationView from './views/SignalCalibrationView.vue'
@@ -16,6 +19,8 @@ const pages = [
   {title:'系统与硬件设置', icon:Settings2, view:ConsoleSettingsView},
 ]
 const tab = ref(0)
+const workspace=ref<HTMLElement>()
+watch(tab,()=>workspace.value?.scrollTo(0,0))
 const archived = ref(false)
 const filtered = computed(()=>patients.value.filter(p=>p.archived === archived.value))
 const active = computed(()=>snapshot.value?.engine.running)
@@ -59,10 +64,11 @@ onUnmounted(disconnect)
 
 <template>
   <div class="shell tabular">
+    <StartupSplash :urgent="!!active || !!snapshot?.hardware.estop_latched"/>
     <aside>
-      <div class="brand"><span><BrainCircuit :size="25"/></span><div><strong>智针脑康</strong><small>中西医双模式工作台</small></div></div>
+      <div class="brand"><BrandMark/><div><strong>智针脑康</strong><small>中西医双模式工作台</small></div></div>
       <nav>
-        <button v-for="(page,i) in pages" :key="i" :class="{selected:tab===i}" @click="tab=i">
+        <button v-for="(page,i) in pages" :key="i" :aria-current="tab===i?'page':undefined" :class="{selected:tab===i}" @click="tab=i">
           <component :is="page.icon"/>{{page.title}}
         </button>
       </nav>
@@ -73,11 +79,11 @@ onUnmounted(disconnect)
       <div class="patients">
         <button v-for="p in filtered" :key="p.id" :disabled="active" :class="{current:selected===p.id}" @click="selected=p.id">
           <span class="avatar">{{p.name.slice(0,1)}}</span>
-          <span><b>{{p.name}}</b><small>{{sideName(p.affected_side)}} · {{p.tcm_syndrome || '未辨证'}}</small></span>
+          <span><b>{{p.name}}</b><small>{{p.id}} · {{sideName(p.affected_side)}}</small></span>
         </button>
         <p v-if="!filtered.length" class="muted">{{connected?'暂无档案':'等待连接'}}</p>
         <section v-if="patient" class="profile">
-          <small>{{patient.id}}</small>
+          <div class="row"><span class="badge">{{patient.tcm_syndrome || '未辨证'}}</span></div>
           <div class="row">FMA-UE <b>{{patient.fma_ue ?? '—'}}</b><span class="push">MAS</span><b>{{patient.mas || '—'}}</b></div>
           <small v-if="patient.notes">{{patient.notes}}</small>
           <div class="row">
@@ -89,21 +95,23 @@ onUnmounted(disconnect)
         </section>
       </div>
       <button class="plain" :disabled="active" @click="toggleList"><Archive/>{{archived?'返回在用档案':'已归档患者'}}</button>
-      <footer><Radio/> <b :class="connected?'ok':'warn'">{{connected?'桥服务已连接':'正在重连'}}</b><small class="push">v0.2.0</small></footer>
+      <footer><Radio :class="connected?'ok':'warn'"/> <b :class="connected?'ok':'warn'">{{connected?'桥服务已连接':'正在重连'}}</b><small class="push">v0.2.0</small></footer>
     </aside>
     <main>
       <LiveLinkPanel/>
-      <div class="workspace">
-        <div v-if="error" class="alert row" role="alert">{{error}}<button class="icon push" @click="error=''"><X/></button></div>
-        <div v-if="!connected" class="notice">正在连接后端桥。请确认桥服务已启动，断开期间显示的数据可能已过期。</div>
-        <KeepAlive><component :key="tab" v-if="snapshot || tab===3" :is="pages[tab].view" :data="snapshot!"/></KeepAlive>
-        <section v-if="!snapshot && tab!==3" class="panel empty"><Radio/>等待实时数据<button @click="tab=3">检查桥服务地址</button></section>
+      <div ref="workspace" class="workspace">
+        <div v-if="error" class="alert row" role="alert">{{error}}<button class="icon push" aria-label="关闭提示" @click="error=''"><X/></button></div>
+        <div v-if="!connected" class="notice row" role="status"><Radio/>
+          {{snapshot?'连接中断 · 当前显示断开前的数据':'等待桥服务连接 · 仅预览默认配置，无实时数据'}}
+          <button v-if="tab!==3" class="plain push" @click="tab=3">检查桥服务地址</button>
+        </div>
+        <KeepAlive><component :key="tab" :is="pages[tab].view" :data="snapshot ?? standby"/></KeepAlive>
         <div class="footnote">科研模拟 · 合成脑电与虚拟刺激器 · 禁止用于患者治疗</div>
       </div>
     </main>
     <dialog ref="dialog">
       <form @submit.prevent="save">
-        <div class="row"><h2>{{editing?'编辑':'新建'}}患者档案</h2><button type="button" class="icon push" @click="dialog?.close()"><X/></button></div>
+        <div class="row"><h2>{{editing?'编辑':'新建'}}患者档案</h2><button type="button" class="icon push" aria-label="关闭档案" @click="dialog?.close()"><X/></button></div>
         <div class="fields">
           <label>姓名或代号<input required v-model.trim="draft.name" placeholder="请输入模拟代号"></label>
           <label>患侧<select v-model="draft.affected_side"><option value="left">左侧</option><option value="right">右侧</option></select></label>

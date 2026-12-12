@@ -33,10 +33,10 @@ function apply() {
       <small>留空使用同源接口。仅连接本机模拟服务。</small>
     </form>
     <section class="panel stack" v-if="data">
-      <div class="row"><ShieldCheck/><h2>安全互锁硬限制</h2><span class="badge">模拟配置 · 只读</span></div>
+      <div class="row"><ShieldCheck/><h2>安全互锁硬限制</h2><span class="badge">{{data.instance_id?'模拟配置':'默认预览'}} · 只读</span></div>
       <table>
-        <thead><tr><th>限制项</th><th>MI-FES</th><th>TEAS-Deqi</th></tr></thead>
-        <tbody><tr v-for="(title,key) in fields"><td>{{title}}</td><td>{{data.safety_limits.mi_fes[key]}}</td><td>{{data.safety_limits.teas_deqi[key]}}</td></tr></tbody>
+        <thead><tr><th>限制项</th><th><span class="badge">MI-FES</span></th><th><span class="badge good">TEAS-Deqi</span></th></tr></thead>
+        <tbody><tr v-for="(title,key) in fields" :class="{charge:key==='max_charge_uc'}"><td>{{title}}</td><td>{{data.safety_limits.mi_fes[key]}}</td><td>{{data.safety_limits.teas_deqi[key]}}</td></tr></tbody>
       </table>
       <small>模拟时钟看门狗超时 {{data.hardware.watchdog_timeout_s}} s。解除急停需要操作员编号与新心跳。</small>
     </section>
@@ -47,3 +47,12 @@ function apply() {
     </section>
   </section>
 </template>
+
+<style scoped>
+table {table-layout:fixed;white-space:normal}
+td:not(:first-child) {color:var(--primary);font-weight:600}
+td:last-child {color:var(--teal)}
+.charge {background:#f3f9fa;font-weight:600}
+tr:hover {background:var(--surface-hover)}
+form input {flex:1;min-width:150px}
+</style>
