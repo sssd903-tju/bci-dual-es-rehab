@@ -1,0 +1,61 @@
+{
+  "eeg": {
+    "channels": [
+      "Fz",
+      "FCz",
+      "C3",
+      "Cz",
+      "C4",
+      "CP3",
+      "CP4",
+      "Pz"
+    ],
+    "fs": 250.0,
+    "chunk_samples": 50,
+    "max_impedance_kohm": 20.0
+  },
+  "mi": {
+    "channel": 1,
+    "current_ma": 5.0,
+    "pulse_width_us": 250,
+    "frequency_hz": 30,
+    "duration_s": 1.0,
+    "ramp_s": 0.2,
+    "refractory_s": 2.0,
+    "confidence_threshold": 0.7,
+    "min_consecutive_hits": 3,
+    "hand": "right"
+  },
+  "teas": {
+    "channel": 2,
+    "current_ma": 2.0,
+    "pulse_width_us": 200,
+    "duration_s": 1.0,
+    "ramp_s": 0.2,
+    "baseline_s": 5.0,
+    "step_ma": 0.5,
+    "waveform": "continuous_low_2hz",
+    "discomfort_threshold": 0.7
+  },
+  "fes_limits": {
+    "max_current_ma": 25.0,
+    "max_pulse_width_us": 400,
+    "max_frequency_hz": 50,
+    "max_charge_uc": 10.0,
+    "max_duration_s": 5.0,
+    "max_step_ma": 5.0,
+    "min_ramp_s": 0.1,
+    "max_ramp_s": 2.0
+  },
+  "teas_limits": {
+    "max_current_ma": 15.0,
+    "max_pulse_width_us": 300,
+    "max_frequency_hz": 100,
+    "max_charge_uc": 5.0,
+    "max_duration_s": 10.0,
+    "max_step_ma": 2.0,
+    "min_ramp_s": 0.1,
+    "max_ramp_s": 2.0
+  },
+  "watchdog_timeout_s": 1.0
+}
