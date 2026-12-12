@@ -13,7 +13,7 @@ from ..control.fes_controller import FESController
 from ..stimulator.driver import MockStimulatorTransport, StimulatorDriver
 from ..stimulator.safety import SafetyInterlock
 from ..storage.recorder import SessionRecorder
-from ..types import DeqiAssessment, MarkerEvent, RehabState, StimCommand, SystemMode
+from ..types import DeqiAssessment, EEGChunk, MarkerEvent, RehabState, StimCommand, SystemMode
 
 
 @dataclass(frozen=True)
@@ -55,6 +55,9 @@ class RehabOrchestrator:
         )
         self.trains = self.assessments = 0
         self.last_deqi: DeqiAssessment | None = None
+        self.last_command: StimCommand | None = None
+        self.interrupted_train = False
+        self.restart_teas = False
 
     @property
     def now(self) -> float:
@@ -75,10 +78,16 @@ class RehabOrchestrator:
                     self.log.event(self.sample, "intent", **asdict(self.worker.intent))
                     command = self.fes.trigger(self.worker.intent, self.now)
             else:
+                if self.restart_teas:
+                    # STOP resets the interlock's step reference to zero.
+                    self.teas.current_ma = min(self.teas.current_ma, self.cfg.teas.current_ma)
                 command = self.teas.command()
+                if command:
+                    self.restart_teas = False
         if command:
             self.safety.submit(command)
             self.amplifier.stimulate(command)
+            self.last_command = command
             self.trains += 1
             self.log.event(self.sample, "set_output", **asdict(command))
 
@@ -89,6 +98,10 @@ class RehabOrchestrator:
             self.worker.calibrate()
             self.log.event(self.sample, "baseline_ready")
         elif self.state is RehabState.POST_TRAIN_EVAL and isinstance(self.worker, DeqiWorker):
+            if self.interrupted_train:
+                self.interrupted_train = False
+                self.log.event(self.sample, "interrupted_assessment_skipped")
+                return
             self.last_deqi = self.worker.evaluate()
             self.assessments += 1
             self.teas.adjust(self.last_deqi)
@@ -114,52 +127,83 @@ class RehabOrchestrator:
             str(self.log.directory),
         )
 
-    def run(self, duration_s: float, output_dir: str | Path) -> SessionSummary:
-        if self.state is not RehabState.IDLE:
+    def pause_output(self) -> None:
+        """Cancel remaining simulated pulses. Never reissue a partial train."""
+        active = self.safety.status.active
+        self.safety.stop_output()
+        if active:
+            self.amplifier.cancel_train()
+        if self.mode is SystemMode.TEAS_DEQI:
+            self.interrupted_train |= active
+            self.restart_teas = True
+
+    def prepare(self, duration_s: float, output_dir: str | Path) -> None:
+        if self.state is not RehabState.IDLE or hasattr(self, "log"):
             raise RuntimeError("sessions are single-use")
         if not isfinite(duration_s) or round(duration_s * self.cfg.eeg.fs) <= 0:
             raise ValueError("expected positive duration")
-        total = round(duration_s * self.cfg.eeg.fs)
+        self.total = round(duration_s * self.cfg.eeg.fs)
         self.log = SessionRecorder(output_dir, self.cfg.eeg.channels, self.cfg.eeg.fs)
+
+    @property
+    def next_count(self) -> int:
+        return min(self.cfg.eeg.chunk_samples, self.paradigm.remaining, self.total - self.sample)
+
+    def step(self) -> EEGChunk:
+        """Advance one phase-bounded chunk on the sample clock."""
+        n = self.next_count
+        if n <= 0:
+            raise RuntimeError("session finished")
+        self.safety.heartbeat()
+        if not self.paradigm.elapsed:
+            self._enter(self.total - self.sample)
+        chunk = self.amplifier.recv(n)
+        self.sample += n
+        self.log.record(
+            chunk,
+            state=self.state,
+            quality_ok=self.worker.good,
+            safety=asdict(self.safety.status),
+        )
+        if self.paradigm.advance(n):
+            self._exit_phase()
+        return chunk
+
+    def fail(self, exc: BaseException) -> None:
+        self.state = RehabState.ESTOP if self.safety.status.estop else RehabState.FAULT
+        self.safety.trigger_estop(str(exc))
+        self.log.event(self.sample, "estop", reason=str(exc))
+
+    def finish(self, **metadata: object) -> None:
         try:
-            self.amplifier.start()
-            while self.sample < total:
-                self.safety.heartbeat()
-                if not self.paradigm.elapsed:
-                    self._enter(total - self.sample)
-                n = min(self.cfg.eeg.chunk_samples, self.paradigm.remaining, total - self.sample)
-                chunk = self.amplifier.recv(n)
-                self.sample += n
-                self.log.record(
-                    chunk,
-                    state=self.state,
-                    quality_ok=self.worker.good,
-                    safety=asdict(self.safety.status),
-                )
-                if self.paradigm.advance(n):
-                    self._exit_phase()
-            self.state = RehabState.COMPLETED
-        except BaseException as exc:
-            self.state = RehabState.ESTOP if self.safety.status.estop else RehabState.FAULT
-            self.safety.trigger_estop(str(exc))
-            self.log.event(self.sample, "estop", reason=str(exc))
+            self.safety.close()
+            self.log.event(self.sample, "stop_output", state=self.state)
+        except Exception as exc:
+            self.state = RehabState.FAULT
+            self.log.event(self.sample, "shutdown_fault", reason=str(exc))
             raise
         finally:
-            try:
-                self.safety.close()
-                self.log.event(self.sample, "stop_output", state=self.state)
-            except Exception as exc:
-                self.state = RehabState.FAULT
-                self.log.event(self.sample, "shutdown_fault", reason=str(exc))
-                raise
-            finally:
-                self.amplifier.stop()
-                self.log.finish(
-                    dict(
-                        asdict(self._summary()),
-                        config=asdict(self.cfg),
-                        seed=self.seed,
-                        simulation=True,
-                    )
+            self.amplifier.stop()
+            self.log.finish(
+                dict(
+                    asdict(self._summary()),
+                    config=asdict(self.cfg),
+                    seed=self.seed,
+                    simulation=True,
+                    **metadata,
                 )
+            )
+
+    def run(self, duration_s: float, output_dir: str | Path) -> SessionSummary:
+        self.prepare(duration_s, output_dir)
+        try:
+            self.amplifier.start()
+            while self.sample < self.total:
+                self.step()
+            self.state = RehabState.COMPLETED
+        except BaseException as exc:
+            self.fail(exc)
+            raise
+        finally:
+            self.finish()
         return self._summary()

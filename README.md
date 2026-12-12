@@ -4,7 +4,36 @@ Phase 1 implements two sample-clocked EEG feedback simulations in Python 3.11. T
 
 **Research prototype only.** The scores, thresholds, waveforms and limits are engineering test fixtures. No patient use, clinical efficacy, device compatibility or electrical safety has been validated. Keep the serial adapter on an isolated bench. See the [Phase 1 requirements](docs/PHASE1_ARCHITECTURE_SPEC.md) and [proposed hardware interface](docs/HARDWARE_INTERFACE_CONTRACT.md).
 
-## Run from the repository root
+## Phase 2 · 智针脑康 workstation
+
+The [Phase 2 console](docs/PHASE2_CLINICAL_CONSOLE_SPEC.md) runs the same sample-clocked simulations through a local Python bridge. Use fictional profiles only. The API permits cross-origin requests, has no authentication, and stores plain JSON and EEG data locally. Keep it on loopback. No physical device or external MetaBCI runtime is used.
+
+### Start on macOS
+
+1. Double-click `启动双模式后端桥.command` and leave its Terminal window open. Check [bridge health](http://127.0.0.1:8780/api/health).
+2. Double-click `启动临床控制台.command` and open [the workstation](http://127.0.0.1:5173). Vite proxies `/api` to port 8780. The supplied `clinical-console/node_modules` is ready for offline use.
+3. Select 演示患者 or create a simulated profile with **+**. Choose MI-FES or TEAS-Deqi, set the duration, then click **开始训练**. The bridge defaults to 60 seconds at real time. Try 12 seconds for MI-FES or 24 seconds for TEAS-Deqi. The bridge caps runs at one hour because the recorder retains raw chunks in memory.
+4. Inspect **脑电信号与校准** for the last two seconds of EEG and **康复训练记录** for the selected profile. The 62.5 Hz display is decimated from 250 Hz acquisition. Impedance measurements are unavailable with synthetic EEG. Acupoint names are session annotations.
+
+Equivalent commands from the repository root in two terminals follow.
+
+```sh
+# Terminal 1
+PYTHONPATH=src /Library/Frameworks/Python.framework/Versions/3.11/bin/python3 -m bci_tcm_rehab.bridge.server --host 127.0.0.1 --port 8780
+
+# Terminal 2
+/opt/homebrew/bin/npm --prefix clinical-console run dev
+```
+
+For a single-server setup, run `/opt/homebrew/bin/npm --prefix clinical-console run build` and open [the built console](http://127.0.0.1:8780/) with just the bridge running. Use `--no-static` for API-only operation. Leave the bridge address blank in **系统与硬件设置** for same-origin requests.
+
+### Controls and recordings
+
+Pause freezes the sample clock and stops simulated output. Resume never replays a partial train. An interrupted TEAS train skips its assessment and the next train respects the step limit from zero. **急停 E-Stop** ends the session and blocks new starts across both modes for the lifetime of the bridge until an operator ID is entered and **解除急停** succeeds. Clearing the latch refreshes the simulated heartbeat and leaves the old session terminated. Closing the browser does not stop a run. Use **停止** before closing the console and Ctrl+C in each terminal to shut down.
+
+The bridge stores the archive in `recordings/patients.json` and session files in `recordings/<patient_id>/<session_id>/`. Archiving retains history. Use `--recordings PATH` to change the root. `GET /api/state` provides a snapshot, `GET /api/stream` emits SSE telemetry and `GET /api/sessions?patient_id=p_001` lists saved runs. For fast replay, send `"pace_realtime": false` in the [session start request](docs/PHASE2_CLINICAL_CONSOLE_SPEC.md#22-rest-api--sse-contract).
+
+## Phase 1 CLI and full test suite
 
 The native path needs NumPy and SciPy. The optional extras are `serial` for pyserial, `metabci` for the external runtime and `dev` for linting and type checks. Tests use unittest, temporary workspace directories and memory transports.
 

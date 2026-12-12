@@ -44,6 +44,10 @@ class SyntheticEEG(BaseAmplifier):
         samples = np.ceil(pulse * self.config.fs / rate).astype(int)
         self._pulses[samples[samples < self._pulses.size]] = True
 
+    def cancel_train(self) -> None:
+        self._train = None
+        self._pulses = np.empty(0, dtype=bool)
+
     def _read(self, n: int) -> EEGChunk:
         names = self.config.channels
         t = (self._index + np.arange(n)) / self.config.fs

@@ -24,6 +24,7 @@ class RehabState(StrEnum):
     BASELINE = "baseline"
     ACUPOINT_STIM = "acupoint_stim"
     POST_TRAIN_EVAL = "post_train_eval"
+    STOPPED = "stopped"
     COMPLETED = "completed"
     FAULT = "fault"
     ESTOP = "estop"
