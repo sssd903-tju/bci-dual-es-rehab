@@ -84,7 +84,7 @@ def sc_subset(face, chars, path):
 
 
 def latin(c):
-    return c.isascii() or c in "μθβ≥·"
+    return c.isascii() or c in "μθβτΣ≥·"
 
 
 def prepare_fonts(folder, pages):
@@ -294,16 +294,10 @@ def verify(base, drawing):
 class Diagram(Page):
     """Clinical schematics on a 1 pt grid, with a shared type scale and line key."""
 
-    def __init__(self, stem, height, title):
+    def __init__(self, stem, height, title, *, note):
         super().__init__(stem, height, title, scope=None)
         self.text(18, 26, title, 17, 2)
-        self.text(
-            18,
-            height - 20,
-            "注：当前 v0.2 为仿真原型验证，真机同步与独立硬件关断待台架测试。",
-            9,
-            color=MUTED,
-        )
+        self.text(18, height - 20, "注：" + note, 9, color=MUTED, limit=W - 36)
 
     def center(self, x, y, label, size=9.5, weight=0, limit=None):
         self.text(x, y, label, size, weight, align="center", limit=limit)
@@ -371,62 +365,55 @@ class Diagram(Page):
 
 
 def architecture():
-    p = Diagram("fig1_system_architecture", 552, "卒中康复双层闭环系统总体架构")
+    p = Diagram(
+        "fig1_system_architecture", 552, "卒中康复双层闭环系统总体架构",
+        note="当前 v0.2 为仿真原型验证，真机同步与独立硬件关断待台架测试。",
+    )
     p.panel(18, 50, 756, 244, "a", "宏观疗程闭环", "前端与疗程评估中枢   ·   天至周")
     p.panel(18, 320, 756, 194, "b", "微观实时软硬件支撑层", "采集、处理与执行   ·   毫秒至秒")
 
-    # Course-level prescription, treatment fork, and independent assessment.
-    p.block(32, 163, 112, 66, "卒中患者与临床档案", "患侧与证型", "FMA-UE · MAS")
-    p.block(162, 163, 112, 66, "疗程处方与前端中枢", "单次会话锁定单模式", "各试验臂独立记录")
-    p.arrow([(144, 196), (162, 196)], SLATE)
-    p.line([(274, 196), (287, 196)], SLATE)
-    p.junction(287, 196)
+    # Only the prescription forks. Each arm retains its own outcomes up to the decision.
+    p.block(32, 163, 111, 66, "卒中患者与临床档案", "患侧与证型", "FMA-UE · MAS")
+    p.arrow([(143, 196), (156, 196)], SLATE)
+    p.block(156, 163, 124, 66, "疗程处方与前端中枢", "单次会话锁定单模式", "按 protocol_arm 分臂隔离")
+    p.line([(280, 196), (290, 196)], SLATE)
+    p.junction(290, 196)
     p.block(
-        315, 119, 164, 66, "主动治疗 · MI-FES", "张手 / 抓握 / 伸腕意图解码", "触发肌肉 FES 代偿", accent=NAVY
+        310, 116, 128, 58, "主动治疗 · MI-FES", "张手 / 抓握 / 伸腕意图解码", "触发肌肉 FES 代偿", accent=NAVY
     )
     p.block(
-        315,
-        207,
-        164,
-        66,
-        "被动治疗 · TEAS-Deqi",
-        "无需想象穴位，刺激后评估得气",
-        "依据脑电反应优化波形与穴位",
-        accent=TEAL,
+        310, 218, 128, 58, "被动治疗 · TEAS-Deqi", "无需想象，刺激后评估得气", "依据脑电优化波形与穴位", accent=TEAL
     )
-    for y, color in [(152, NAVY), (240, TEAL)]:
-        p.arrow([(287, 196), (287, y), (315, y)], color)
-        p.line([(479, y), (507, y), (507, 196)], color)
-    p.junction(507, 196)
-    p.arrow([(507, 196), (522, 196)], AMBER)
+    p.block(464, 116, 108, 58, "主动独立评估", "手势意图率 · ERD", "主动臂量表变化", accent=NAVY)
+    p.block(464, 218, 108, 58, "被动独立评估", "得气响应 · 脑网络", "被动臂量表变化", accent=TEAL)
+    for y, port, color in [(145, 177, NAVY), (247, 215, TEAL)]:
+        p.arrow([(290, 196), (290, y), (310, y)], color)
+        p.arrow([(438, y), (464, y)], color)
+        p.arrow([(572, y), (584, y), (584, port), (596, port)], color)
+
+    # Only the sequential arm crosses modes, via the resting checkpoint.
+    p.arrow([(321, 218), (321, 174)], AMBER, dashed=True)
+    p.center(382, 188, "序贯臂：被动 →", 9.5, 1)
+    p.center(382, 204, "Mid 静息检查点 → 主动", 9.5, 1)
     p.block(
-        522,
-        156,
-        116,
-        80,
-        "标准化评估检查点",
-        "Pre / Mid / Post",
-        "静息态 EEG 与临床量表",
-        "按 protocol_arm 归因",
-        accent=AMBER,
+        596, 157, 164, 78, "独立归因与下一疗程决策",
+        "拆解主动效应 · 被动效应 · 序贯增益", "结合交叉洗脱对照", accent=AMBER
     )
-    p.arrow([(638, 196), (656, 196)], AMBER)
-    p.block(656, 163, 104, 66, "下一疗程处方决策", "复核独立评估报告", "确定治疗方案")
-    p.arrow([(708, 163), (708, 98), (218, 98), (218, 163)], AMBER)
+    p.arrow([(678, 157), (678, 98), (218, 98), (218, 163)], AMBER)
     p.center(448, 84, "延续治疗   /   进阶主动治疗   /   调整穴位或参数", 10, 1)
 
     # The lateral taps cross the lower treatment path without joining it.
     # A small white break distinguishes a crossing from a filled junction.
-    for x in (301, 493):
-        p.line([(x, 236), (x, 244)], WHITE, 5)
-    p.arrow([(345, 286), (301, 286), (301, 174), (315, 174)], NAVY)
-    p.arrow([(286, 353), (286, 326), (345, 326), (345, 273)], NAVY)
-    p.junction(345, 286, NAVY)
-    p.line([(479, 174), (493, 174), (493, 286), (449, 286)], SLATE)
-    p.arrow([(449, 273), (449, 326), (506, 326), (506, 353)], SLATE)
-    p.junction(449, 286)
-    p.text(333, 307, "脑电特征", 9, 1, INK, "right")
-    p.text(461, 307, "刺激请求", 9, 1)
+    for x in (300, 451):
+        p.line([(x, 243), (x, 251)], WHITE, 5)
+    p.arrow([(336, 287), (300, 287), (300, 162), (310, 162)], NAVY)
+    p.arrow([(286, 353), (286, 326), (336, 326), (336, 276)], NAVY)
+    p.junction(336, 287, NAVY)
+    p.line([(438, 162), (451, 162), (451, 287), (412, 287)], SLATE)
+    p.arrow([(412, 276), (412, 326), (506, 326), (506, 353)], SLATE)
+    p.junction(412, 287)
+    p.text(324, 307, "脑电特征", 9, 1, INK, "right")
+    p.text(424, 307, "刺激请求", 9, 1)
 
     p.frame(32, 353, 140, 82, NAVY)
     p.center(102, 369, "超微脑电采集", 10.5, 2)
@@ -451,7 +438,11 @@ def architecture():
 
 
 def closed_loop():
-    p = Diagram("fig2_dual_mode_closed_loop", 672, "主/被动单模式微闭环与独立疗效评估设计")
+    p = Diagram(
+        "fig2_dual_mode_closed_loop", 672, "主/被动单模式微闭环与独立疗效评估设计",
+        note="k 与 τ_mi 按受试者个体校准，w_i、τ_low、τ_opt 与 τ_safe 待 M2 阶段用 MASS/VAS 标定。"
+        "v0.2 采用仿真默认值，真机同步与独立硬件关断待台架测试。",
+    )
     p.panel(18, 50, 352, 377, "a", "主动治疗微闭环", "MI-FES   ·   设定手势代偿")
     p.panel(384, 50, 390, 377, "b", "被动治疗微闭环", "TEAS-Deqi   ·   脑电评估与寻优")
 
@@ -463,7 +454,8 @@ def closed_loop():
     p.eeg(231, 130, 93, scale=0.65)
     p.center(277.5, 152, "对侧 μ/β ERD · CSP/LDA", 9.3)
     p.arrow([(267, 165), (267, 202)], NAVY)
-    p.decision(267, 261, 89, 59, NAVY, "连续 3 窗 ≥ 0.70", "且已过不应期？")
+    p.center(300, 184, "个体校准", 9.5)
+    p.decision(267, 261, 89, 59, NAVY, "连续 k 窗 ≥ τ_mi", "且已过不应期？")
     p.arrow([(178, 261), (116, 261), (116, 185), (227, 185), (227, 165)], SLATE)
     p.center(149, 247, "否", 10, 1)
     p.center(158, 201, "清零继续监测")
@@ -482,31 +474,30 @@ def closed_loop():
     p.pulses(448, 134, TEAL, dense=True)
     p.arrow([(559, 123), (600, 123)], TEAL)
     p.block(600, 95, 153, 57, "患者被动响应", "无需想象穴位")
-    p.arrow([(676, 152), (676, 171)], TEAL)
+    p.arrow([(674, 152), (674, 171)], TEAL)
     p.frame(417, 171, 336, 55, AMBER)
-    p.center(585, 187, "刺激后无伪迹窗 · 四维得气指数 D(t)", 10.5, 2)
-    p.center(585, 209, "额中线 θ 35%   ·   体感 μ 30%   ·   频谱平衡 15%   ·   连接性 20%", 9.5)
-    p.arrow([(666, 226), (666, 245)], TEAL)
-    p.decision(666, 291, 90, 46, RED, "EMG / 不适度", "≥ 0.70？")
-    p.arrow([(666, 337), (666, 359)], RED)
-    p.center(687, 346, "是", 10, 1)
-    p.block(596, 359, 157, 49, "立即降流 25%", "保护保持", accent=RED)
-    p.arrow([(576, 291), (540, 291)], AMBER)
-    p.center(558, 276, "否", 10, 1)
-    p.frame(417, 245, 123, 92, AMBER)
-    for y in (272, 298):
-        p.line([(424, y), (533, y)], LINE, 0.6)
+    p.center(585, 187, "刺激后无伪迹窗 · 四维得气指数 D(t) = Σ w_i f_i", 10.5, 2)
+    p.center(585, 209, "额中线 θ · 体感 μ · 频谱平衡 · 连接性，待 MASS/VAS 标定", 9.5)
+    p.arrow([(674, 226), (674, 245)], TEAL)
+    p.decision(674, 291, 82, 46, RED, "EMG / 不适度", "≥ τ_safe？")
+    p.arrow([(674, 337), (674, 359)], RED)
+    p.center(695, 346, "是", 10, 1)
+    p.block(596, 359, 157, 49, "安全降流并保护保持", accent=RED)
+    p.arrow([(592, 291), (559, 291)], AMBER)
+    p.center(575, 276, "否", 10, 1)
+    p.frame(417, 245, 142, 92, AMBER)
+    for y in (276, 306):
+        p.line([(424, y), (552, y)], LINE, 0.6)
     for i, (condition, action) in enumerate(
         [
-            ("D < 0.35", "升流"),
-            ("D ≥ 0.65", "守气维持"),
-            ("适应回落", "切疏密波"),
+            ("D < τ_low", "小步升流"),
+            ("D ≥ τ_opt", "守气维持"),
+            ("适应回落", "切疏密波 2/100 Hz"),
         ]
     ):
-        p.text(429, 259 + 26 * i, condition, 9.5, 1)
-        p.text(528, 259 + 26 * i, action, 9.5, align="right")
-    p.text(528, 325, "2/100 Hz", 9.3, align="right")
-    p.arrow([(479, 337), (479, 359)], AMBER)
+        p.text(426, 261 + 30 * i, condition, 9.5, 1)
+        p.text(550, 261 + 30 * i, action, 9.5, align="right")
+    p.arrow([(488, 337), (488, 359)], AMBER)
     p.arrow([(596, 383), (559, 383)], RED)
     p.block(417, 359, 142, 49, "下一脉冲串参数", "调穴建议须复核", accent=TEAL)
     p.arrow([(417, 383), (399, 383), (399, 123), (417, 123)], TEAL)
