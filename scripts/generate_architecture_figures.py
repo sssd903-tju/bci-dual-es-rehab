@@ -1,12 +1,15 @@
-"""Draw the Phase 5B schematics and verify every exported page with Poppler.
+"""Draw the clinical schematics and verify every exported page with Poppler.
 
-Run with the macOS framework Python 3.11, Matplotlib, fontTools and Pillow.
+Run with the macOS framework Python 3.11, Matplotlib, NumPy, fontTools and Pillow.
+By default only Figures 1 and 2 are written. Use --include-roadmap for all three.
 The temporary font subsets and the checks do not write into the project tree.
 """
 
+import argparse
 import os
 from collections import Counter
 from itertools import combinations, groupby, pairwise
+from math import ceil
 from pathlib import Path
 from subprocess import check_output
 from tempfile import TemporaryDirectory
@@ -15,13 +18,14 @@ from xml.etree import ElementTree
 os.environ.setdefault("MPLCONFIGDIR", "/tmp/mpl_cache")
 
 import matplotlib as mpl
+import numpy as np
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.cu2quPen import Cu2QuPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
 from matplotlib.figure import Figure
 from matplotlib.font_manager import FontProperties
-from matplotlib.patches import FancyBboxPatch, Polygon
+from matplotlib.patches import Circle, FancyBboxPatch, Polygon, Rectangle
 from PIL import Image
 
 OUT = Path(__file__).resolve().parents[1] / "docs" / "figures"
@@ -34,8 +38,9 @@ POPPLER = "/opt/homebrew/bin/pdftotext"
 NAVY, BLUE = "#0F4C81", "#EDF4FA"
 TEAL, MINT = "#0F766E", "#E6F5F2"
 AMBER, CREAM = "#B45309", "#FEF6E7"
-RED, ROSE = "#B91C1C", "#FEE2E2"
+RED = "#B91C1C"
 INK, MUTED, LINE, GRAY, WHITE = "#0F2236", "#52677D", "#CBD5E1", "#F6F7F9", "#FFFFFF"
+SLATE = "#334155"
 W = 792
 
 
@@ -118,6 +123,8 @@ class Page:
         self.ax = self.figure.add_axes([0, 0, 1, 1], xlim=(0, W), ylim=(height, 0))
         self.ax.set_axis_off()
         self.labels = []
+        if scope is None:
+            return
         self.text(22, 30, title, 20, 2, INK, limit=540)
         self.text(W - 22, 32, scope, 10.5, 1, MUTED, "right", 210)
         self.line([(22, 52), (W - 22, 52)], LINE, 0.9)
@@ -169,11 +176,6 @@ class Page:
             )
         )
 
-    def node(self, x, y, w, h, name, detail, color=NAVY, fill=WHITE):
-        self.box(x, y, w, h, fill)
-        self.text(x + 12, y + h / 2 - 9, name, 12.5, 1, color, limit=w - 24)
-        self.text(x + 12, y + h / 2 + 10, detail, 10.5, 0, INK, limit=w - 24)
-
     def render(self, fonts):
         for x, y, s, size, weight, color, align, limit in self.labels:
             runs = []
@@ -214,11 +216,21 @@ def check_geometry(drawing, words, width, height):
         for (x, y), (u, v) in pairwise(line.get_xydata()):
             connectors.append((min(x, u) - r, min(y, v) - r, max(x, u) + r, max(y, v) + r))
     for patch in drawing.ax.patches:
-        x, y, u, v = patch.get_path().get_extents().extents
-        if isinstance(patch, Polygon):
+        path = patch.get_path().transformed(patch.get_patch_transform())
+        x, y, u, v = path.get_extents().extents
+        r = patch.get_linewidth() / 2
+        if isinstance(patch, Polygon) and r:
+            # A decision contains text. Bound its sloping edges in short
+            # sections so the clear interior isn't counted as an arrowhead.
+            for start, end in pairwise(path.vertices):
+                n = ceil(max(abs(end - start)))
+                for a, b in pairwise(np.linspace(start, end, n + 1)):
+                    borders.append((*np.minimum(a, b) - r, *np.maximum(a, b) + r))
+        elif isinstance(patch, Circle):
+            connectors.append((x - r, y - r, u + r, v + r))
+        elif isinstance(patch, Polygon):
             connectors.append((x, y, u, v))  # Include the full arrowhead envelope.
         else:
-            r = patch.get_linewidth() / 2
             borders.extend(
                 [
                     (x - r, y - r, u + r, y + r),
@@ -236,7 +248,7 @@ def check_geometry(drawing, words, width, height):
         gap, label = min(
             (max(a - u, x - c, b - v, y - d), text) for text, x, y, u, v in words for a, b, c, d in marks
         )
-        if gap <= 4:
+        if gap <= 4 or (isinstance(drawing, Diagram) and gap < 5):
             raise ValueError(f"{label!r} too close to {kind}: {gap:.2f} pt")
         return gap
 
@@ -279,140 +291,269 @@ def verify(base, drawing):
         )
 
 
+class Diagram(Page):
+    """Clinical schematics on a 1 pt grid, with a shared type scale and line key."""
+
+    def __init__(self, stem, height, title):
+        super().__init__(stem, height, title, scope=None)
+        self.text(18, 26, title, 17, 2)
+        self.text(
+            18,
+            height - 20,
+            "注：当前 v0.2 为仿真原型验证，真机同步与独立硬件关断待台架测试。",
+            9,
+            color=MUTED,
+        )
+
+    def center(self, x, y, label, size=9.5, weight=0, limit=None):
+        self.text(x, y, label, size, weight, align="center", limit=limit)
+
+    def panel(self, x, y, w, h, letter, title, subtitle):
+        self.ax.add_patch(
+            Rectangle((x, y), w, h, facecolor="none", edgecolor="#94A3B8", lw=0.8, linestyle=(0, (4, 3)))
+        )
+        self.text(x + 13, y + 18, letter, 16, 2)
+        self.text(x + 34, y + 19, title, 12, 2)
+        self.text(x + w - 14, y + 19, subtitle, 9.5, 0, MUTED, "right")
+
+    def frame(self, x, y, w, h, accent=None):
+        self.ax.add_patch(
+            FancyBboxPatch(
+                (x, y), w, h, boxstyle="round,pad=0,rounding_size=2", facecolor=WHITE, edgecolor=SLATE, lw=1
+            )
+        )
+        if accent:
+            self.line([(x + 1.4, y + 1), (x + 1.4, y + h - 1)], accent, 2.4)
+
+    def block(self, x, y, w, h, title, *details, accent=None):
+        self.frame(x, y, w, h, accent)
+        cy = y + h / 2 - 7.5 * len(details)
+        self.center(x + w / 2, cy, title, 10.5, 2, w - 16)
+        for i, detail in enumerate(details):
+            self.center(x + w / 2, cy + 16 + 14 * i, detail, 9.3, limit=w - 16)
+
+    def decision(self, x, y, rx, ry, color, first, second):
+        corners = [(x, y - ry), (x + rx, y), (x, y + ry), (x - rx, y)]
+        self.ax.add_patch(Polygon(corners, facecolor=WHITE, edgecolor=color, lw=1.2, joinstyle="round"))
+        self.center(x, y - 8, first, 10.5, 1)
+        self.center(x, y + 8, second, 10.5, 1)
+
+    def junction(self, x, y, color=SLATE):
+        self.ax.add_patch(Circle((x, y), 1.8, fc=color, lw=0, zorder=3))
+
+    def eeg(self, x, y, width, scale=1):
+        # Three schematic channels with distinct phase and amplitude envelopes.
+        t = np.linspace(0, 1, 200)
+        for i in range(3):
+            wave = (1.7 + np.cos(9 * t + i)) * np.sin(54 * t + 2 * i)
+            wave += 0.9 * np.sin(113 * t - i) + 0.6 * np.cos(23 * t + 3 * i)
+            self.line(list(zip(x + width * t, y + scale * (9 * (i - 1) + wave))), NAVY, 0.75)
+
+    def pulses(self, x, y, color, dense=False):
+        # Equal and opposite phases. Pulse spacing is illustrative, not to scale.
+        starts = (4, 26, 48, 58, 68) if dense else (6, 26, 46, 66)
+        points = [(x, y)]
+        for start in starts:
+            a = x + start
+            points.extend(
+                [
+                    (a, y),
+                    (a, y - 7),
+                    (a + 3, y - 7),
+                    (a + 3, y),
+                    (a + 4, y),
+                    (a + 4, y + 7),
+                    (a + 7, y + 7),
+                    (a + 7, y),
+                ]
+            )
+        self.line([*points, (x + 79, y)], color, 1)
+
+
 def architecture():
-    p = Page(
-        "fig1_system_architecture",
-        558,
-        "卒中康复的双层临床闭环",
-        "Phase 5B   /   目标架构，当前仅仿真",
+    p = Diagram("fig1_system_architecture", 552, "卒中康复双层闭环系统总体架构")
+    p.panel(18, 50, 756, 244, "a", "宏观疗程闭环", "前端与疗程评估中枢   ·   天至周")
+    p.panel(18, 320, 756, 194, "b", "微观实时软硬件支撑层", "采集、处理与执行   ·   毫秒至秒")
+
+    # Course-level prescription, treatment fork, and independent assessment.
+    p.block(32, 163, 112, 66, "卒中患者与临床档案", "患侧与证型", "FMA-UE · MAS")
+    p.block(162, 163, 112, 66, "疗程处方与前端中枢", "单次会话锁定单模式", "各试验臂独立记录")
+    p.arrow([(144, 196), (162, 196)], SLATE)
+    p.line([(274, 196), (287, 196)], SLATE)
+    p.junction(287, 196)
+    p.block(
+        315, 119, 164, 66, "主动治疗 · MI-FES", "张手 / 抓握 / 伸腕意图解码", "触发肌肉 FES 代偿", accent=NAVY
     )
-    p.box(22, 70, 724, 60, INK, INK)
-    p.text(384, 89, "临床前端与疗程评估中枢", 15, 2, WHITE, "center")
-    p.text(384, 112, "前端主干管理患者与疗程，每次会话只启动一种治疗微闭环", 11.5, 0, WHITE, "center")
+    p.block(
+        315,
+        207,
+        164,
+        66,
+        "被动治疗 · TEAS-Deqi",
+        "无需想象穴位，刺激后评估得气",
+        "依据脑电反应优化波形与穴位",
+        accent=TEAL,
+    )
+    for y, color in [(152, NAVY), (240, TEAL)]:
+        p.arrow([(287, 196), (287, y), (315, y)], color)
+        p.line([(479, y), (507, y), (507, 196)], color)
+    p.junction(507, 196)
+    p.arrow([(507, 196), (522, 196)], AMBER)
+    p.block(
+        522,
+        156,
+        116,
+        80,
+        "标准化评估检查点",
+        "Pre / Mid / Post",
+        "静息态 EEG 与临床量表",
+        "按 protocol_arm 归因",
+        accent=AMBER,
+    )
+    p.arrow([(638, 196), (656, 196)], AMBER)
+    p.block(656, 163, 104, 66, "下一疗程处方决策", "复核独立评估报告", "确定治疗方案")
+    p.arrow([(708, 163), (708, 98), (218, 98), (218, 163)], AMBER)
+    p.center(448, 84, "延续治疗   /   进阶主动治疗   /   调整穴位或参数", 10, 1)
 
-    p.line([(384, 130), (384, 144)], INK)
-    branches = [
-        (
-            22,
-            NAVY,
-            BLUE,
-            "主动治疗   /   MI-FES",
-            "设定手势代偿",
-            "解码张手、抓握等目标手势的运动意图",
-            "触发对应肌群的 FES，记录意图与动作反馈时差",
-        ),
-        (
-            394,
-            TEAL,
-            MINT,
-            "被动治疗   /   TEAS-Deqi",
-            "穴位方案寻优",
-            "用刺激后 EEG 评估得气反应，无需想象穴位",
-            "优化波形与参数，记录不适并提出调穴建议",
-        ),
-    ]
-    for x, color, fill, name, purpose, action, result in branches:
-        mid = x + 176
-        p.arrow([(384, 144), (mid, 144), (mid, 158)], color)
-        p.box(x, 158, 352, 88, fill, LINE)
-        p.text(x + 15, 179, name, 14, 2, color)
-        p.text(x + 337, 179, purpose, 12, 1, color, "right")
-        p.text(x + 15, 205, action, 11.5, limit=322)
-        p.text(x + 15, 226, result, 11.5, limit=322)
-        p.arrow([(mid, 246), (mid, 272)], color)
+    # The lateral taps cross the lower treatment path without joining it.
+    # A small white break distinguishes a crossing from a filled junction.
+    for x in (301, 493):
+        p.line([(x, 236), (x, 244)], WHITE, 5)
+    p.arrow([(345, 286), (301, 286), (301, 174), (315, 174)], NAVY)
+    p.arrow([(286, 353), (286, 326), (345, 326), (345, 273)], NAVY)
+    p.junction(345, 286, NAVY)
+    p.line([(479, 174), (493, 174), (493, 286), (449, 286)], SLATE)
+    p.arrow([(449, 273), (449, 326), (506, 326), (506, 353)], SLATE)
+    p.junction(449, 286)
+    p.text(333, 307, "脑电特征", 9, 1, INK, "right")
+    p.text(461, 307, "刺激请求", 9, 1)
 
-    p.box(22, 272, 724, 90, CREAM)
-    p.text(38, 293, "标准化评估检查点", 14, 2, AMBER)
-    p.text(730, 293, "疗程宏闭环   /   独立疗效归因", 11.5, 1, AMBER, "right")
-    for y, label, detail in [
-        (318, "通用基线", "Pre / Mid / Post 静息态 EEG 对称性与脑网络变化，结合 FMA-UE 和 MAS 量表"),
-        (
-            340,
-            "分模式归因",
-            "按 protocol_arm 隔离即时反应，结合单模式对照与交叉试验洗脱期，分别评估主动、被动及序贯效果",
-        ),
-    ]:
-        p.text(38, y, label, 11.5, 1, AMBER)
-        p.text(130, y, detail, 11.5, limit=600)
-    p.arrow([(384, 362), (384, 386)], AMBER)
-    p.box(22, 386, 724, 52, GRAY)
-    p.text(38, 412, "下一疗程处方决策", 14, 2, INK)
-    p.text(195, 412, "团队复核独立评估报告，决定延续、调整或暂停，将决定写回工作台", 11.5)
-    p.arrow([(746, 412), (769, 412), (769, 100), (746, 100)], INK)
-
-    p.text(22, 466, "两种微闭环的共用支撑", 12, 1, MUTED)
-    p.text(770, 466, "真机同步与独立关断待台架验证", 10.5, 0, MUTED, "right")
-    p.node(22, 482, 268, 56, "MetaBCI 兼容管线", "brainflow  /  brainstim  /  brainda  /  bridge")
-    p.node(302, 482, 200, 56, "共用安全互锁", "模式、限值、心跳与急停锁存", RED)
-    p.node(514, 482, 256, 56, "硬件与采集", "超微脑电采集仪与自研双模式电刺激器", INK)
+    p.frame(32, 353, 140, 82, NAVY)
+    p.center(102, 369, "超微脑电采集", 10.5, 2)
+    p.eeg(52, 395, 100)
+    p.center(102, 420, "8 导联 · 250 Hz")
+    p.block(
+        196, 353, 165, 82, "MetaBCI 兼容流与因果处理", "brainflow 同步缓冲", "brainda 严格因果滤波与去伪迹"
+    )
+    p.block(431, 353, 155, 82, "共用医疗安全互锁", "模式限幅与单相电荷检查", "看门狗与锁存急停", accent=RED)
+    p.frame(610, 353, 150, 82)
+    p.center(685, 369, "自研双模式电刺激器", 10.5, 2)
+    p.pulses(645, 393, TEAL)
+    p.center(685, 420, "串口 CRC16 · 硬件独立关断", 9.3)
+    for start, end in [(172, 196), (361, 431), (586, 610)]:
+        p.arrow([(start, 394), (end, 394)], SLATE)
+    p.junction(396, 394)
+    p.arrow([(396, 394), (396, 457)], SLATE)
+    p.frame(239, 457, 314, 39)
+    p.text(253, 476, "审计与回放存储", 10.5, 2)
+    p.text(539, 476, "session_meta / events / eeg_snapshot", 9.5, align="right")
     return p
 
 
 def closed_loop():
-    p = Page(
-        "fig2_dual_mode_closed_loop",
-        636,
-        "单模式微闭环与独立疗效评估",
-        "Phase 5B   /   研究设计，尚未临床验证",
-    )
-    active = [
-        ("设定患者尚不能独立完成的手势", "提示手掌张开、抓握或伸腕，患者想象目标动作"),
-        ("解码目标手势的运动意图", "相对静息基线检测对侧 μ / β ERD，校准 CSP / LDA"),
-        ("连续确认意图，核对肌群与通道", "置信度持续达标且已过不应期，才允许申请反馈"),
-        ("经互锁触发肌肉 FES", "双相电荷平衡刺激辅助完成手势，配对意图与感觉回传"),
-        ("记录反馈，进入不应期", "分手势统计误触发、漏检、反馈时延与动作完成情况"),
-    ]
-    passive = [
-        ("按穴位方案采集个体静息基线", "患者被动接受刺激，无需想象穴位"),
-        ("经互锁施加穴位刺激", "记录刺激串、波形与时刻，刺激结束后再取评估窗"),
-        (
-            "用在线 EEG 量化得气反应，拟用 MASS / VAS 标定",
-            "候选指数 D(t) 综合额中线 θ、体感 μ 调制、频谱平衡和连接性",
-        ),
-        ("优先排查不适与伪迹", "肌电代理或尖峰提示过刺激时衰减，信号差时暂停"),
-        ("优化下一串参数与波形", "阈下微调、守气维持、适应时切换疏密波。调穴须复核"),
-    ]
-    for x, color, fill, title, sub, steps, side, restart in [
-        (44, NAVY, BLUE, "主动治疗   /   MI-FES", "设定手势代偿", active, 23, 150),
-        (406, TEAL, MINT, "被动治疗   /   TEAS-Deqi", "脑电评估与寻优", passive, 769, 224),
-    ]:
-        p.box(x, 68, 342, 38, color, color)
-        p.text(x + 13, 87, title, 14, 2, WHITE)
-        p.text(x + 329, 87, sub, 11.5, 1, WHITE, "right")
-        for i, (name, detail) in enumerate(steps):
-            y = 122 + 74 * i
-            p.node(x, y, 342, 56, name, detail, color, fill if i in (0, 4) else WHITE)
-            if i:
-                p.arrow([(x + 171, y - 18), (x + 171, y)], color)
-        edge = x if side < x else x + 342
-        p.arrow([(edge, 446), (side, 446), (side, restart), (edge, restart)], color)
-    p.arrow([(215, 474), (215, 498)], NAVY)
-    p.arrow([(577, 474), (577, 486), (490, 486), (490, 498)], TEAL)
+    p = Diagram("fig2_dual_mode_closed_loop", 672, "主/被动单模式微闭环与独立疗效评估设计")
+    p.panel(18, 50, 352, 377, "a", "主动治疗微闭环", "MI-FES   ·   设定手势代偿")
+    p.panel(384, 50, 390, 377, "b", "被动治疗微闭环", "TEAS-Deqi   ·   脑电评估与寻优")
 
-    p.box(22, 498, 556, 76, CREAM)
-    p.text(36, 516, "独立疗效评估检查点与防混杂机制", 13, 2, AMBER)
-    p.text(
-        36,
-        538,
-        "按 protocol_arm 隔离记录，Pre / Mid / Post 各采集 2–3 分钟静息态 EEG，缺测禁止切换模式",
-        11,
-        limit=528,
-    )
-    p.text(36, 558, "结合共同基线和分模式即时反应，设置单模式对照，受试者内交叉试验设洗脱期", 11, limit=528)
-    p.arrow([(578, 536), (604, 536)], AMBER)
-    p.box(604, 498, 166, 76, GRAY)
-    p.text(687, 524, "下一疗程处方决策", 13, 2, INK, "center")
-    p.text(687, 548, "复核后延续、调整或暂停", 10.5, 0, MUTED, "center")
-    p.box(22, 586, 748, 32, ROSE, ROSE)
-    p.text(36, 602, "共用安全互锁", 11.5, 1, RED)
-    p.text(
-        132,
-        602,
-        "每次输出均检查模式、限值、心跳与急停状态。一次会话只允许一种模式，序贯方案先被动、后主动，分会话执行。",
-        11,
-        limit=624,
-    )
+    # Active path: a rejected window resets the detector, not the stimulus.
+    p.block(42, 95, 138, 70, "卒中患者想象设定手势", "张手 / 抓握 / 伸腕", accent=NAVY)
+    p.arrow([(180, 130), (207, 130)], NAVY)
+    p.frame(207, 95, 141, 70)
+    p.center(277.5, 108, "因果滤波与意图解码", 10.5, 2)
+    p.eeg(231, 130, 93, scale=0.65)
+    p.center(277.5, 152, "对侧 μ/β ERD · CSP/LDA", 9.3)
+    p.arrow([(267, 165), (267, 202)], NAVY)
+    p.decision(267, 261, 89, 59, NAVY, "连续 3 窗 ≥ 0.70", "且已过不应期？")
+    p.arrow([(178, 261), (116, 261), (116, 185), (227, 185), (227, 165)], SLATE)
+    p.center(149, 247, "否", 10, 1)
+    p.center(158, 201, "清零继续监测")
+    p.arrow([(267, 320), (267, 350)], NAVY)
+    p.center(283, 335, "是", 10, 1)
+    p.frame(182, 350, 166, 58, NAVY)
+    p.center(265, 366, "安全互锁 → 双相 FES 输出", 10.5, 2)
+    p.pulses(225, 390, NAVY)
+    p.arrow([(182, 379), (60, 379), (60, 165)], NAVY)
+    p.center(121, 348, "动作代偿与", 10, 1)
+    p.center(121, 364, "本体感觉回传", 10, 1)
+
+    # Passive path: discomfort overrides the three-way adaptation rule.
+    p.frame(417, 95, 142, 57, TEAL)
+    p.center(488, 111, "穴位电刺激输出", 10.5, 2)
+    p.pulses(448, 134, TEAL, dense=True)
+    p.arrow([(559, 123), (600, 123)], TEAL)
+    p.block(600, 95, 153, 57, "患者被动响应", "无需想象穴位")
+    p.arrow([(676, 152), (676, 171)], TEAL)
+    p.frame(417, 171, 336, 55, AMBER)
+    p.center(585, 187, "刺激后无伪迹窗 · 四维得气指数 D(t)", 10.5, 2)
+    p.center(585, 209, "额中线 θ 35%   ·   体感 μ 30%   ·   频谱平衡 15%   ·   连接性 20%", 9.5)
+    p.arrow([(666, 226), (666, 245)], TEAL)
+    p.decision(666, 291, 90, 46, RED, "EMG / 不适度", "≥ 0.70？")
+    p.arrow([(666, 337), (666, 359)], RED)
+    p.center(687, 346, "是", 10, 1)
+    p.block(596, 359, 157, 49, "立即降流 25%", "保护保持", accent=RED)
+    p.arrow([(576, 291), (540, 291)], AMBER)
+    p.center(558, 276, "否", 10, 1)
+    p.frame(417, 245, 123, 92, AMBER)
+    for y in (272, 298):
+        p.line([(424, y), (533, y)], LINE, 0.6)
+    for i, (condition, action) in enumerate(
+        [
+            ("D < 0.35", "升流"),
+            ("D ≥ 0.65", "守气维持"),
+            ("适应回落", "切疏密波"),
+        ]
+    ):
+        p.text(429, 259 + 26 * i, condition, 9.5, 1)
+        p.text(528, 259 + 26 * i, action, 9.5, align="right")
+    p.text(528, 325, "2/100 Hz", 9.3, align="right")
+    p.arrow([(479, 337), (479, 359)], AMBER)
+    p.arrow([(596, 383), (559, 383)], RED)
+    p.block(417, 359, 142, 49, "下一脉冲串参数", "调穴建议须复核", accent=TEAL)
+    p.arrow([(417, 383), (399, 383), (399, 123), (417, 123)], TEAL)
+    timeline(p)
     return p
+
+
+def timeline(p):
+    p.panel(
+        18,
+        443,
+        756,
+        190,
+        "c",
+        "独立疗效归因与防混杂实验时间轴",
+        "按 protocol_arm 分臂记录   ·   序贯治疗分会话执行",
+    )
+    for x, label, detail in [
+        (151, "Pre", "静息基线 2–3 min"),
+        (240, "治疗段 I", ""),
+        (327, "Mid", "静息检查点"),
+        (414, "治疗段 II", ""),
+        (507, "Post", "静息 + FMA-UE/MAS"),
+        (601, "Washout", "洗脱与交叉对照"),
+        (707, "独立归因", ""),
+    ]:
+        p.center(x, 489 if detail else 497, label, 10.5, 2)
+        if detail:
+            p.center(x, 505, detail, 9)
+    for x in (151, 327, 507):
+        p.line([(x, 519), (x, 622)], "#94A3B8", 0.8, True)
+    for i, (arm, course, effect) in enumerate(
+        [
+            ("A  纯主动", (NAVY, NAVY), "主动效应"),
+            ("B  纯被动", (TEAL, TEAL), "被动效应"),
+            ("C  序贯", (TEAL, NAVY), "序贯增益"),
+        ]
+    ):
+        y = 546 + 35 * i
+        p.text(34, y - 6, "Arm " + arm, 10, 1)
+        for x, end, color in zip((151, 327), (327, 507), course):
+            p.arrow([(x, y), (end - 5, y)], color, dashed=color == TEAL)
+            p.center((x + end) / 2, y - 13, "MI-FES" if color == NAVY else "TEAS-Deqi", 9.5, 1)
+        p.arrow([(507, y), (655, y)], SLATE, dashed=True)
+        for x in (151, 327, 507):
+            p.ax.add_patch(Circle((x, y), 4, fc=WHITE, ec=AMBER, lw=1.2, zorder=3))
+        p.center(707, y, effect, 10, 1)
 
 
 def roadmap():
@@ -520,7 +661,11 @@ def main():
         {"pdf.fonttype": 42, "text.kerning_factor": 6, "text.hinting": "none", "savefig.bbox": None}
     )
     OUT.mkdir(parents=True, exist_ok=True)
-    pages = [architecture(), closed_loop(), roadmap()]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--include-roadmap", action="store_true", help="also regenerate Figure 3")
+    pages = [architecture(), closed_loop()]
+    if parser.parse_args().include_roadmap:
+        pages.append(roadmap())
     with TemporaryDirectory() as folder:
         fonts = prepare_fonts(Path(folder), pages)
         for page in pages:
