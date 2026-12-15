@@ -12,4 +12,7 @@ dist/
 .DS_Store
 node_modules/
 clinical-console/dist/
+clinical-console/src-tauri/target/
+clinical-console/src-tauri/binaries/
 recordings/
+clinical-console/src-tauri/gen/

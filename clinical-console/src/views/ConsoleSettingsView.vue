@@ -1,10 +1,23 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { Cable, ShieldCheck } from 'lucide-vue-next'
-import { base, busy, connect, error } from '../services/consoleStore'
+import { computed, ref } from 'vue'
+import { Cable, FolderOpen, Monitor, RotateCw, ShieldCheck } from 'lucide-vue-next'
+import {
+  base, busy, connect, connected, desktop, desktopInfo, desktopStarting, error,
+  openDesktopDataDir, restartDesktopBridge, systemInfo,
+} from '../services/consoleStore'
 import type { SafetyLimits, Snapshot } from '../types/protocol'
 defineProps<{data?:Snapshot}>()
 const url=ref(base.value)
+const endpoint=computed(()=>{
+  if (desktop) return desktopInfo.value?.url || '—'
+  const info = systemInfo.value
+  return info ? `http://${info.host}:${info.port}` : base.value || location.origin
+})
+const packaging=computed(()=>{
+  if (systemInfo.value) return systemInfo.value.frozen ? 'PyInstaller 单文件' : 'Python 源码'
+  if (desktopStarting.value) return '启动中'
+  return '等待连接'
+})
 const fields:Record<keyof SafetyLimits,string>={
   max_current_ma:'最大电流 (mA)', max_pulse_width_us:'最大脉宽 (μs)',
   max_frequency_hz:'最大频率 (Hz)', max_charge_uc:'单相电荷上限 (μC)',
@@ -25,7 +38,27 @@ function apply() {
 <template>
   <section class="view">
     <h1>系统与硬件设置</h1>
-    <form class="panel stack" @submit.prevent="apply">
+    <section class="panel stack">
+      <div class="row">
+        <Monitor/><h2>运行环境与系统打包状态</h2>
+        <span class="badge push" :class="{good:connected}">{{desktop?'桌面应用 (Tauri v2)':'浏览器连接'}}</span>
+      </div>
+      <dl class="runtime">
+        <dt>桥服务地址</dt><dd>{{endpoint}}</dd>
+        <dt>进程 PID</dt><dd>{{desktopInfo?.pid || systemInfo?.pid || '—'}}</dd>
+        <dt>数据目录</dt><dd>{{desktopInfo?.data_dir || systemInfo?.data_dir || '—'}}</dd>
+        <dt>后端打包</dt><dd>{{packaging}}</dd>
+      </dl>
+      <div v-if="desktop" class="row">
+        <button :disabled="!desktopInfo?.data_dir || desktopStarting" @click="openDesktopDataDir">
+          <FolderOpen/>打开数据目录
+        </button>
+        <button :disabled="busy || desktopStarting || (desktopInfo?.running && (!connected || data?.engine.running || data?.hardware.estop_latched))"
+          @click="restartDesktopBridge"><RotateCw/>重启后端服务</button>
+        <small v-if="data?.engine.running || data?.hardware.estop_latched">训练或急停锁定期间不可重启</small>
+      </div>
+    </section>
+    <form v-if="!desktop" class="panel stack" @submit.prevent="apply">
       <div class="row"><Cable/><h2>桥服务地址</h2></div>
       <div class="row"><input aria-label="桥服务地址" type="url" v-model.trim="url" placeholder="同源 /api · 开发代理至 http://127.0.0.1:8780">
         <button class="primary" :disabled="busy||data?.engine.running">保存并重连</button>
@@ -49,6 +82,9 @@ function apply() {
 </template>
 
 <style scoped>
+.runtime {display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:12px 18px;margin:0}
+.runtime dt {color:var(--muted)}
+.runtime dd {margin:0;overflow-wrap:anywhere;font-weight:500}
 table {table-layout:fixed;white-space:normal}
 td:not(:first-child) {color:var(--primary);font-weight:600}
 td:last-child {color:var(--teal)}

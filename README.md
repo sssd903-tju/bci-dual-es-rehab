@@ -4,6 +4,12 @@ Phase 1 implements two sample-clocked EEG feedback simulations in Python 3.11. T
 
 **Research prototype only.** The scores, thresholds, waveforms and limits are engineering test fixtures. No patient use, clinical efficacy, device compatibility or electrical safety has been validated. Keep the serial adapter on an isolated bench. See the [Phase 1 requirements](docs/PHASE1_ARCHITECTURE_SPEC.md) and [proposed hardware interface](docs/HARDWARE_INTERFACE_CONTRACT.md).
 
+## Phase 4 · Packaging & Desktop App
+
+智针脑康 bundles the Vue workstation and a PyInstaller bridge in a Tauri v2 desktop app. The app starts its own loopback service on a free port. **系统与硬件设置 → 运行环境与系统打包状态** shows the PID, endpoint and data directory. Stop the simulation before quitting or restarting the service.
+
+On a prepared offline host, run `./scripts/build_macos_release.sh` for the macOS app and DMG or `.\scripts\build_windows_release.ps1` in PowerShell for the Windows MSI and NSIS installers. Outputs are under `clinical-console/src-tauri/target/release/bundle/`. See [Packaging and deployment](docs/PACKAGING_AND_DEPLOYMENT.md) for prerequisites, component checks, desktop data locations, backup and the simulation bench checklist. The browser workflow below remains available.
+
 ## Phase 2 · 智针脑康 workstation
 
 The [Phase 2 console](docs/PHASE2_CLINICAL_CONSOLE_SPEC.md) runs the same sample-clocked simulations through a local Python bridge. Use fictional profiles only. The API permits cross-origin requests, has no authentication, and stores plain JSON and EEG data locally. Keep it on loopback. No physical device or external MetaBCI runtime is used.

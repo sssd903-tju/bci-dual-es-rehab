@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Activity, Archive, ArchiveRestore, ClipboardList, FolderHeart, LayoutDashboard, Pencil, Plus, Radio, Settings2, X } from 'lucide-vue-next'
-import { busy, connect, connected, disconnect, error, patient, patients, refreshHistory, savePatient, selected, snapshot } from './services/consoleStore'
+import { busy, startConsole, connected, disconnect, error, patient, patients, refreshHistory, savePatient, selected, snapshot } from './services/consoleStore'
 import { parsePoints, sideName, type PatientProfile, type Side } from './types/protocol'
 import { standby } from './services/standby'
 import BrandMark from './components/BrandMark.vue'
@@ -58,7 +58,7 @@ function toggleList() {
 }
 watch(selected,refreshHistory)
 watch(active, running=>{if(running) {archived.value=false; dialog.value?.close()}})
-onMounted(()=>connect())
+onMounted(startConsole)
 onUnmounted(disconnect)
 </script>
 

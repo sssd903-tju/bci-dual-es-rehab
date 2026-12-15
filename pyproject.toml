@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bci-tcm-rehab"
-version = "0.1.0"
-description = "Phase 1 dual-mode BCI rehabilitation simulator"
+version = "0.2.0"
+description = "Dual-mode BCI rehabilitation simulator and workstation bridge"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26", "scipy>=1.11"]
@@ -16,6 +16,8 @@ metabci = ["metabci"]
 dev = ["ruff", "mypy"]
 
 [project.scripts]
+bci-tcm-cli = "bci_tcm_rehab.app.cli:main"
+bci-tcm-bridge = "bci_tcm_rehab.bridge.server:main"
 bci-tcm-rehab = "bci_tcm_rehab.app.cli:main"
 
 [tool.setuptools.packages.find]

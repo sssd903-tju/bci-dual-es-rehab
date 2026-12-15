@@ -1,6 +1,27 @@
 import { computed, ref, shallowRef } from 'vue'
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import { clock, phaseNames, type PatientProfile, type SessionSummary, type Snapshot } from '../types/protocol'
 
+interface BridgeEndpoint {
+  url: string
+  port: number
+  pid: number
+  data_dir: string
+  launch_mode: string
+  running: boolean
+  last_error: string | null
+}
+interface SystemInfo {
+  host: string
+  port: number
+  pid: number
+  data_dir: string
+  frozen: boolean
+}
+export const desktop = isTauri()
+export const desktopInfo = shallowRef<BridgeEndpoint>()
+export const systemInfo = shallowRef<SystemInfo>()
+export const desktopStarting = ref(desktop)
 export const snapshot = shallowRef<Snapshot>()
 export const patients = ref<PatientProfile[]>([])
 export const selected = ref('')
@@ -8,7 +29,7 @@ export const patient = computed(()=>patients.value.find(p=>p.id === selected.val
 export const historyRows = ref<SessionSummary[]>([])
 export const connected = ref(false)
 export const error = ref('')
-export const base = ref(localStorage.getItem('bridge') || '')
+export const base = ref(desktop ? '' : localStorage.getItem('bridge') || '')
 export const busy = ref(false)
 export const events = ref<{time:string, text:string}[]>([])
 export const trend = ref<{t:number, value:number|null, second:number}[]>([])
@@ -77,12 +98,56 @@ function accept(next:Snapshot) {
   snapshot.value = next
 }
 
+export async function startConsole() {
+  if (!desktop) return connect()
+  const gen = generation
+  const deadline = Date.now() + 18000
+  try {
+    while (gen === generation) {
+      const info = await invoke<BridgeEndpoint>('get_bridge_endpoint')
+      if (gen !== generation) return
+      desktopInfo.value = info
+      if (info.running && info.url) return connect(info.url)
+      if (info.last_error || Date.now() >= deadline) throw Error(info.last_error || '桥服务启动超时')
+      await new Promise(resolve=>window.setTimeout(resolve, 250))
+    }
+  } catch (e) { error.value = String(e) }
+  finally { desktopStarting.value = false }
+}
+
+export async function restartDesktopBridge() {
+  if (!desktop || desktopStarting.value || busy.value) return
+  if (desktopInfo.value?.running && (snapshot.value?.engine.running || snapshot.value?.hardware.estop_latched)) {
+    error.value = '请先结束训练并按流程解除急停'
+    return
+  }
+  desktopStarting.value = true
+  disconnect()
+  const gen = generation
+  try {
+    const info = await invoke<BridgeEndpoint>('restart_bridge')
+    if (gen !== generation) return
+    desktopInfo.value = info
+    connect(info.url)
+  } catch (e) {
+    error.value = String(e)
+    desktopInfo.value = await invoke<BridgeEndpoint>('get_bridge_endpoint').catch(()=>undefined)
+  } finally { desktopStarting.value = false }
+}
+
+export async function openDesktopDataDir() {
+  if (!desktop) return
+  try { await invoke('open_data_dir') }
+  catch (e) { error.value = String(e) }
+}
+
 export function connect(url = base.value) {
   window.clearTimeout(retryTimer)
   source?.close()
   const gen = ++generation
   base.value = url
-  localStorage.setItem('bridge',url)
+  if (!desktop) localStorage.setItem('bridge',url)
+  systemInfo.value = undefined
   connected.value = false
   error.value = ''
   snapshot.value = undefined
@@ -97,6 +162,9 @@ function openStream(url:string, gen:number) {
   const stream = source = new EventSource(url+'/api/stream')
   stream.onopen = ()=>{
     if (gen !== generation) return
+    void request<SystemInfo>('system/info').then(info=>{
+      if (gen === generation) systemInfo.value = info
+    }).catch(()=>{}) // Older browser bridges do not expose runtime metadata.
     void refreshPatients().catch(e=>error.value=String(e))
     void request<Snapshot>('state').then(s=>{if (gen === generation) accept(s)}).catch(()=>{})
   }
@@ -109,13 +177,26 @@ function openStream(url:string, gen:number) {
   stream.onerror = ()=>{
     if (gen !== generation) return
     connected.value = false
+    if (desktop) {
+      void invoke<BridgeEndpoint>('get_bridge_endpoint').then(info=>{
+        if (gen !== generation || !info.last_error) return
+        desktopInfo.value = info
+        error.value = info.last_error
+        if (!info.running) disconnect()
+      }).catch(()=>{})
+    }
     // A non-200 proxy response can terminate native EventSource retries.
     if(stream.readyState === EventSource.CLOSED) {
       retryTimer = window.setTimeout(()=>openStream(url,gen),2500)
     }
   }
 }
-export function disconnect() { generation++; window.clearTimeout(retryTimer); source?.close() }
+export function disconnect() {
+  generation++
+  connected.value = false
+  window.clearTimeout(retryTimer)
+  source?.close()
+}
 
 export async function command(path:string, data:object={}) {
   const emergency = path === 'safety/estop'
