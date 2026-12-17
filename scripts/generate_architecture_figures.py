@@ -366,10 +366,10 @@ class Diagram(Page):
 
 def architecture():
     p = Diagram(
-        "fig1_system_architecture", 576, "卒中康复双层闭环系统总体架构",
+        "fig1_system_architecture", 678, "卒中康复双层闭环系统总体架构",
         note="当前 v0.2 为仿真原型验证，真机同步与独立硬件关断待台架测试。",
     )
-    eeg_x, request_x = 322, 430
+    eeg_x, request_x = 322, 449
 
     def panel(edge, opposite, letter, title, subtitle):
         # Leave openings in the facing edges for the two inter-panel arrows.
@@ -384,84 +384,111 @@ def architecture():
         p.text(52, top + 19, title, 12, 2)
         p.text(760, top + 19, subtitle, 9.5, 0, MUTED, "right")
 
-    panel(318, 50, "a", "宏观疗程闭环", "前端与疗程评估中枢   ·   天至周")
-    panel(344, 538, "b", "微观实时软硬件支撑层", "采集、处理与执行   ·   毫秒至秒")
+    panel(420, 50, "a", "宏观疗程闭环", "前端与疗程评估中枢   ·   天至周")
+    panel(446, 640, "b", "微观实时软硬件支撑层", "采集、处理与执行   ·   毫秒至秒")
 
-    # Break the treatment frame at the horizontal entry and exit points.
-    active, mid, passive = 163, 214, 265
+    active, mid, passive = 177, 269, 361
+    left, right, bottom = 257, 597, 406
+    # Open the sub-frame at all three rows and at both hardware ports.
     for points in [
-        [(261, active - 6), (261, 108), (445, 108), (445, active - 6)],
-        [(261, active + 6), (261, passive - 6)],
-        [(445, active + 6), (445, passive - 6)],
-        [(261, passive + 6), (261, 306), (445, 306), (445, passive + 6)],
+        [(left, active - 6), (left, 112), (right, 112), (right, active - 6)],
+        [(left, passive + 6), (left, bottom), (eeg_x - 6, bottom)],
+        [(eeg_x + 6, bottom), (request_x - 6, bottom)],
+        [(request_x + 6, bottom), (right, bottom), (right, passive + 6)],
     ]:
-        p.line(points, "#B0BFCF", 0.86, dashed=True)
-    p.text(353, 121, "双模式治疗执行区", 10.5, 1, MUTED, "center")
+        p.line(points, "#94A3B8", 0.86, dashed=True)
+    for x in (left, right):
+        for start, end in ((active, mid), (mid, passive)):
+            p.line([(x, start + 6), (x, end - 6)], "#94A3B8", 0.86, dashed=True)
+    p.text(427, 128, "三轨治疗执行区", 10.5, 2, SLATE, "center")
 
-    for x, width, title, first, second in [
-        (30, 100, "卒中患者与临床档案", "患侧与证型", "FMA-UE · MAS"),
-        (142, 103, "疗程处方与前端中枢", "单块内锁定单模式", "按 protocol_arm 隔离"),
+    for x, title, details in [
+        (30, "卒中患者与临床档案", ("患侧与证型", "FMA-UE · MAS")),
+        (140, "疗程处方与前端中枢", ("按 protocol_arm", "分配路径 A / B / C", "单块内锁定单模式")),
     ]:
-        p.frame(x, 181, width, 66)
-        p.center(x + width / 2, mid - 15, title, 9.5, 2, width - 14)
-        p.center(x + width / 2, mid + 1, first, 9.3, limit=width - 14)
-        p.center(x + width / 2, mid + 15, second, 9.3, limit=width - 14)
-    p.arrow([(130, mid), (142, mid)], SLATE)
+        p.frame(x, mid - 41, 98, 82)
+        y = mid - 7.5 * len(details)
+        p.center(x + 49, y, title, 9.5, 2, 86)
+        for i, detail in enumerate(details):
+            p.center(x + 49, y + 17 + 14 * i, detail, 9.3, limit=86)
+    p.arrow([(128, mid), (140, mid)], SLATE)
+
+    # Each treatment and its evaluation share a centerline and a color.
+    def track_box(x, width, y, color, fill, title, first, second):
+        height = 96 if y == mid else 64
+        p.box(x, y - height / 2, width, height, fill, color)
+        cx = x + width / 2
+        p.text(cx, y - 16, title, 10.5, 2, color, "center", width - 14)
+        p.center(cx, y + 1, first, 9.3, limit=width - 14)
+        p.center(cx, y + 16, second, 9.3, limit=width - 14)
+
+    track_box(265, 216, active, NAVY, BLUE, "路径 A · 纯主动 MI-FES",
+              "张手 / 抓握 / 伸腕意图解码", "触发肌肉 FES 代偿")
+    track_box(265, 216, passive, TEAL, MINT, "路径 B · 纯被动 TEAS-Deqi",
+              "无需想象 · 刺激后评估得气", "优化波形与穴位")
+    track_box(497, 92, active, NAVY, WHITE, "A 轨独立评估", "手势意图率 · ERD", "主动臂量表")
+    track_box(497, 92, mid, AMBER, WHITE, "C 轨融合评估", "块间动态轨迹", "整体量表变化")
+    track_box(497, 92, passive, TEAL, WHITE, "B 轨独立评估", "得气响应 · 脑网络", "被动臂量表")
+
+    # The blocks reuse the colors of the two pure modes within the amber C track.
+    p.box(265, mid - 48, 216, 96, CREAM, AMBER)
+    p.text(373, mid - 34, "路径 C · 分块交替互调", 11, 2, AMBER, "center")
+    for x, block, mode, color in [
+        (291, "块 I", "主动", NAVY), (373, "块 II", "被动", TEAL), (455, "块 III", "主动", NAVY)
+    ]:
+        p.box(x - 16, mid - 20, 32, 40, WHITE, color)
+        p.text(x, mid - 7, block, 9, 1, color, "center")
+        p.text(x, mid + 7, mode, 9.5, 2, color, "center")
+    for x in (332, 414):
+        p.text(x, mid - 7, "静息窗", 9, 1, AMBER, "center")
+        p.arrow([(x - 25, mid + 7), (x + 25, mid + 7)], AMBER)
+    p.center(373, mid + 33, "穴位后脑电门控主动 · 驱动画像反哺被动", 9.3, limit=200)
+
+    # The horizontal C route terminates at the same two nodes as A and B.
+    fork, join = 249, 605
+    p.line([(238, mid), (fork, mid)], SLATE)
+    p.junction(fork, mid)
+    for y, color in [(active, NAVY), (mid, AMBER), (passive, TEAL)]:
+        branch = [(fork, mid)] if y == mid else [(fork, mid), (fork, y)]
+        p.arrow([*branch, (265, y)], color)
+        p.arrow([(481, y), (497, y)], color)
+        merge = [(join, mid)] if y == mid else [(join, y), (join, mid)]
+        p.line([(589, y), *merge], color)
+    p.junction(join, mid)
+    p.arrow([(join, mid), (617, mid)], SLATE)
+    p.frame(617, mid - 41, 145, 82)
+    p.center(689.5, mid - 23, "三轨独立归因与下一疗程决策", 9.7, 2, 131)
+    p.center(689.5, mid - 6, "对照 A / B / C 拆解", 9.3)
+    p.center(689.5, mid + 8, "纯主动、纯被动与交替增益", 9.3)
+    p.center(689.5, mid + 22, "结合洗脱交叉复核", 9.3)
+    p.arrow([(689.5, mid - 41), (689.5, 98), (189, 98), (189, mid - 41)], SLATE)
+    p.center(439, 84, "延续治疗   /   进阶主动治疗   /   调整穴位或参数", 10, 1)
+
+    p.arrow([(eeg_x, 479), (eeg_x, bottom)], NAVY)
+    p.arrow([(request_x, bottom), (request_x, 479)], SLATE)
+    p.text(eeg_x - 10, 433, "脑电特征", 9, 1, INK, "right")
+    p.text(request_x + 10, 433, "刺激请求", 9, 1)
+
+    p.frame(32, 479, 140, 82, NAVY)
+    p.center(102, 495, "超微脑电采集", 10.5, 2)
+    p.eeg(52, 521, 100)
+    p.center(102, 546, "8 导联 · 250 Hz")
     p.block(
-        269, 134, 168, 58, "主动治疗 · MI-FES", "张手 / 抓握 / 伸腕意图解码", "触发肌肉 FES 代偿", accent=NAVY
+        196, 479, 180, 82, "MetaBCI 兼容流与因果处理", "brainflow 同步缓冲", "brainda 严格因果滤波与去伪迹"
     )
-    p.block(
-        269, 236, 168, 58, "被动治疗 · TEAS-Deqi", "无需想象，刺激后评估得气", "依据脑电优化波形与穴位", accent=TEAL
-    )
-    p.block(455, 134, 90, 58, "主动独立评估", "手势意图率 · ERD", "主动臂量表变化", accent=NAVY)
-    p.block(455, 236, 90, 58, "被动独立评估", "得气响应 · 脑网络", "被动臂量表变化", accent=TEAL)
-
-    # Mirror the prescription fork at the join after independent assessment.
-    p.line([(245, mid), (253, mid)], SLATE)
-    p.junction(253, mid)
-    for y, color in [(active, NAVY), (passive, TEAL)]:
-        p.arrow([(253, mid), (253, y), (269, y)], color)
-        p.arrow([(437, y), (455, y)], color)
-        p.line([(545, y), (555, y), (555, mid)], color)
-    p.junction(555, mid)
-    p.arrow([(555, mid), (565, mid)], SLATE)
-
-    # Arm C exchanges information between blocks in both directions.
-    for edge in (192, 236):
-        p.arrow([(278, mid), (278, edge)], AMBER, dashed=True)
-    p.text(363, mid - 8, "交替互调轨（Arm C）：分块交替", 9.5, 1, AMBER, "center", 152)
-    p.center(363, mid + 8, "穴位后脑电门控主动 · 驱动画像反哺被动", 8.5, 1, 152)
-    p.frame(565, 175, 197, 78, AMBER)
-    p.center(663.5, 199, "独立归因与下一疗程决策", 10.5, 2)
-    p.center(663.5, 215, "三轨独立对照：纯主动(A) · 纯被动(B) · 交替(C)", 8.8, limit=181)
-    p.center(663.5, 229, "结合洗脱交叉拆解单模式效应与融合增益", 8.8, limit=181)
-    p.arrow([(663.5, 175), (663.5, 98), (193.5, 98), (193.5, 181)], AMBER)
-    p.center(428.5, 84, "延续治疗   /   进阶主动治疗   /   调整穴位或参数", 10, 1)
-
-    p.arrow([(eeg_x, 377), (eeg_x, 306)], NAVY)
-    p.arrow([(request_x, 306), (request_x, 377)], SLATE)
-    p.text(eeg_x - 10, 331, "脑电特征", 9, 1, INK, "right")
-    p.text(request_x + 10, 331, "刺激请求", 9, 1)
-
-    p.frame(32, 377, 140, 82, NAVY)
-    p.center(102, 393, "超微脑电采集", 10.5, 2)
-    p.eeg(52, 419, 100)
-    p.center(102, 444, "8 导联 · 250 Hz")
-    p.block(
-        196, 377, 180, 82, "MetaBCI 兼容流与因果处理", "brainflow 同步缓冲", "brainda 严格因果滤波与去伪迹"
-    )
-    p.block(416, 377, 170, 82, "共用医疗安全互锁", "模式限幅与单相电荷检查", "看门狗与锁存急停", accent=RED)
-    p.frame(610, 377, 150, 82)
-    p.center(685, 393, "自研双模式电刺激器", 10.5, 2)
-    p.pulses(645, 417, TEAL)
-    p.center(685, 444, "串口 CRC16 · 硬件独立关断", 9.3)
-    for start, end in [(172, 196), (376, 416), (586, 610)]:
-        p.arrow([(start, 418), (end, 418)], SLATE)
-    p.junction(396, 418)
-    p.arrow([(396, 418), (396, 481)], SLATE)
-    p.frame(239, 481, 314, 39)
-    p.text(253, 500, "审计与回放存储", 10.5, 2)
-    p.text(539, 500, "session_meta / events / eeg_snapshot", 9.5, align="right")
+    p.block(416, 479, 170, 82, "共用医疗安全互锁", "模式限幅与单相电荷检查", "看门狗与锁存急停", accent=RED)
+    p.frame(610, 479, 150, 82)
+    p.center(685, 495, "自研双模式电刺激器", 10.5, 2)
+    p.pulses(645, 519, TEAL)
+    p.center(685, 546, "串口 CRC16 · 硬件独立关断", 9.3)
+    p.line([(376, 520), (396, 520)], SLATE)
+    for start, end in [(172, 196), (396, 416), (586, 610)]:
+        p.arrow([(start, 520), (end, 520)], SLATE)
+    p.junction(396, 520)
+    p.arrow([(396, 520), (396, 583)], SLATE)
+    p.frame(239, 583, 314, 39)
+    p.text(253, 602, "审计与回放存储", 10.5, 2)
+    p.text(539, 602, "session_meta / events / eeg_snapshot", 9.5, align="right")
     return p
 
 
