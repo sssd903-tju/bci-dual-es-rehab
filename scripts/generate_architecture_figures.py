@@ -390,46 +390,53 @@ def architecture():
     # Break the treatment frame at the horizontal entry and exit points.
     active, mid, passive = 163, 214, 265
     for points in [
-        [(300, active - 6), (300, 108), (452, 108), (452, active - 6)],
-        [(300, active + 6), (300, passive - 6)],
-        [(452, active + 6), (452, passive - 6)],
-        [(300, passive + 6), (300, 306), (452, 306), (452, passive + 6)],
+        [(261, active - 6), (261, 108), (445, 108), (445, active - 6)],
+        [(261, active + 6), (261, passive - 6)],
+        [(445, active + 6), (445, passive - 6)],
+        [(261, passive + 6), (261, 306), (445, 306), (445, passive + 6)],
     ]:
         p.line(points, "#B0BFCF", 0.86, dashed=True)
-    p.text(376, 121, "双模式治疗执行区", 10.5, 1, MUTED, "center")
+    p.text(353, 121, "双模式治疗执行区", 10.5, 1, MUTED, "center")
 
-    p.block(32, 181, 111, 66, "卒中患者与临床档案", "患侧与证型", "FMA-UE · MAS")
-    p.arrow([(143, mid), (156, mid)], SLATE)
-    p.block(156, 181, 124, 66, "疗程处方与前端中枢", "单次会话锁定单模式", "按 protocol_arm 分臂隔离")
+    for x, width, title, first, second in [
+        (30, 100, "卒中患者与临床档案", "患侧与证型", "FMA-UE · MAS"),
+        (142, 103, "疗程处方与前端中枢", "单块内锁定单模式", "按 protocol_arm 隔离"),
+    ]:
+        p.frame(x, 181, width, 66)
+        p.center(x + width / 2, mid - 15, title, 9.5, 2, width - 14)
+        p.center(x + width / 2, mid + 1, first, 9.3, limit=width - 14)
+        p.center(x + width / 2, mid + 15, second, 9.3, limit=width - 14)
+    p.arrow([(130, mid), (142, mid)], SLATE)
     p.block(
-        312, 134, 128, 58, "主动治疗 · MI-FES", "张手 / 抓握 / 伸腕意图解码", "触发肌肉 FES 代偿", accent=NAVY
+        269, 134, 168, 58, "主动治疗 · MI-FES", "张手 / 抓握 / 伸腕意图解码", "触发肌肉 FES 代偿", accent=NAVY
     )
     p.block(
-        312, 236, 128, 58, "被动治疗 · TEAS-Deqi", "无需想象，刺激后评估得气", "依据脑电优化波形与穴位", accent=TEAL
+        269, 236, 168, 58, "被动治疗 · TEAS-Deqi", "无需想象，刺激后评估得气", "依据脑电优化波形与穴位", accent=TEAL
     )
-    p.block(466, 134, 104, 58, "主动独立评估", "手势意图率 · ERD", "主动臂量表变化", accent=NAVY)
-    p.block(466, 236, 104, 58, "被动独立评估", "得气响应 · 脑网络", "被动臂量表变化", accent=TEAL)
+    p.block(455, 134, 90, 58, "主动独立评估", "手势意图率 · ERD", "主动臂量表变化", accent=NAVY)
+    p.block(455, 236, 90, 58, "被动独立评估", "得气响应 · 脑网络", "被动臂量表变化", accent=TEAL)
 
     # Mirror the prescription fork at the join after independent assessment.
-    p.line([(280, mid), (290, mid)], SLATE)
-    p.junction(290, mid)
+    p.line([(245, mid), (253, mid)], SLATE)
+    p.junction(253, mid)
     for y, color in [(active, NAVY), (passive, TEAL)]:
-        p.arrow([(290, mid), (290, y), (312, y)], color)
-        p.arrow([(440, y), (466, y)], color)
-        p.line([(570, y), (583, y), (583, mid)], color)
-    p.junction(583, mid)
-    p.arrow([(583, mid), (596, mid)], SLATE)
+        p.arrow([(253, mid), (253, y), (269, y)], color)
+        p.arrow([(437, y), (455, y)], color)
+        p.line([(545, y), (555, y), (555, mid)], color)
+    p.junction(555, mid)
+    p.arrow([(555, mid), (565, mid)], SLATE)
 
-    # Only the sequential arm crosses modes, via the resting checkpoint.
-    p.arrow([(323, 236), (323, 192)], AMBER, dashed=True)
-    p.center(384, mid - 8, "序贯臂：被动 →", 9.5, 1)
-    p.center(384, mid + 8, "Mid 静息检查点 → 主动", 9.5, 1)
-    p.block(
-        596, 175, 164, 78, "独立归因与下一疗程决策",
-        "拆解主动效应 · 被动效应 · 序贯增益", "结合交叉洗脱对照", accent=AMBER
-    )
-    p.arrow([(678, 175), (678, 98), (218, 98), (218, 181)], AMBER)
-    p.center(448, 84, "延续治疗   /   进阶主动治疗   /   调整穴位或参数", 10, 1)
+    # Arm C exchanges information between blocks in both directions.
+    for edge in (192, 236):
+        p.arrow([(278, mid), (278, edge)], AMBER, dashed=True)
+    p.text(363, mid - 8, "交替互调轨（Arm C）：分块交替", 9.5, 1, AMBER, "center", 152)
+    p.center(363, mid + 8, "穴位后脑电门控主动 · 驱动画像反哺被动", 8.5, 1, 152)
+    p.frame(565, 175, 197, 78, AMBER)
+    p.center(663.5, 199, "独立归因与下一疗程决策", 10.5, 2)
+    p.center(663.5, 215, "三轨独立对照：纯主动(A) · 纯被动(B) · 交替(C)", 8.8, limit=181)
+    p.center(663.5, 229, "结合洗脱交叉拆解单模式效应与融合增益", 8.8, limit=181)
+    p.arrow([(663.5, 175), (663.5, 98), (193.5, 98), (193.5, 181)], AMBER)
+    p.center(428.5, 84, "延续治疗   /   进阶主动治疗   /   调整穴位或参数", 10, 1)
 
     p.arrow([(eeg_x, 377), (eeg_x, 306)], NAVY)
     p.arrow([(request_x, 306), (request_x, 377)], SLATE)
@@ -460,7 +467,7 @@ def architecture():
 
 def closed_loop():
     p = Diagram(
-        "fig2_dual_mode_closed_loop", 672, "主/被动单模式微闭环与独立疗效评估设计",
+        "fig2_dual_mode_closed_loop", 704, "主/被动单模式微闭环与独立疗效评估设计",
         note="k 与 τ_mi 按受试者个体校准，w_i、τ_low、τ_opt 与 τ_safe 待 M2 阶段用 MASS/VAS 标定。"
         "v0.2 采用仿真默认值，真机同步与独立硬件关断待台架测试。",
     )
@@ -475,7 +482,7 @@ def closed_loop():
     p.eeg(231, 130, 93, scale=0.65)
     p.center(277.5, 152, "对侧 μ/β ERD · CSP/LDA", 9.3)
     p.arrow([(267, 165), (267, 202)], NAVY)
-    p.center(300, 184, "个体校准", 9.5)
+    p.center(318, 184, "个体校准 / 块间门控", 9.5)
     p.decision(267, 261, 89, 59, NAVY, "连续 k 窗 ≥ τ_mi", "且已过不应期？")
     p.arrow([(178, 261), (116, 261), (116, 185), (227, 185), (227, 165)], SLATE)
     p.center(149, 247, "否", 10, 1)
@@ -513,14 +520,14 @@ def closed_loop():
         [
             ("D < τ_low", "小步升流"),
             ("D ≥ τ_opt", "守气维持"),
-            ("适应回落", "切疏密波 2/100 Hz"),
+            ("适应回落", "切换疏密波"),
         ]
     ):
         p.text(426, 261 + 30 * i, condition, 9.5, 1)
         p.text(550, 261 + 30 * i, action, 9.5, align="right")
     p.arrow([(488, 337), (488, 359)], AMBER)
     p.arrow([(596, 383), (559, 383)], RED)
-    p.block(417, 359, 142, 49, "下一脉冲串参数", "调穴建议须复核", accent=TEAL)
+    p.block(417, 359, 142, 49, "下一脉冲串参数", "调穴与起始策略须复核", accent=TEAL)
     p.arrow([(417, 383), (399, 383), (399, 123), (417, 123)], TEAL)
     timeline(p)
     return p
@@ -528,44 +535,47 @@ def closed_loop():
 
 def timeline(p):
     p.panel(
-        18,
-        443,
-        756,
-        190,
-        "c",
-        "独立疗效归因与防混杂实验时间轴",
-        "按 protocol_arm 分臂记录   ·   序贯治疗分会话执行",
+        18, 443, 756, 222, "c", "三轨独立疗效归因与交替互调实验时间轴",
+        "按 protocol_arm 分臂记录   ·   块间静息检查",
     )
-    for x, label, detail in [
-        (151, "Pre", "静息基线 2–3 min"),
-        (240, "治疗段 I", ""),
-        (327, "Mid", "静息检查点"),
-        (414, "治疗段 II", ""),
-        (507, "Post", "静息 + FMA-UE/MAS"),
-        (601, "Washout", "洗脱与交叉对照"),
-        (707, "独立归因", ""),
-    ]:
-        p.center(x, 489 if detail else 497, label, 10.5, 2)
-        if detail:
-            p.center(x, 505, detail, 9)
-    for x in (151, 327, 507):
-        p.line([(x, 519), (x, 622)], "#94A3B8", 0.8, True)
-    for i, (arm, course, effect) in enumerate(
-        [
-            ("A  纯主动", (NAVY, NAVY), "主动效应"),
-            ("B  纯被动", (TEAL, TEAL), "被动效应"),
-            ("C  序贯", (TEAL, NAVY), "序贯增益"),
-        ]
-    ):
-        y = 546 + 35 * i
-        p.text(34, y - 6, "Arm " + arm, 10, 1)
-        for x, end, color in zip((151, 327), (327, 507), course):
-            p.arrow([(x, y), (end - 5, y)], color, dashed=color == TEAL)
-            p.center((x + end) / 2, y - 13, "MI-FES" if color == NAVY else "TEAS-Deqi", 9.5, 1)
-        p.arrow([(507, y), (655, y)], SLATE, dashed=True)
-        for x in (151, 327, 507):
+    checkpoints = (152, 298, 444, 590)
+    rows = (543, 579, 615)
+    blocks = [(a + b) / 2 for a, b in pairwise(checkpoints)]
+    for x, label in zip(blocks, ("块 I", "块 II", "块 III")):
+        p.center(x, 497, label, 10.5, 2)
+    for i, (x, detail) in enumerate(zip(checkpoints, ("Pre 静息基线", "静息检查窗", "静息检查窗", "Post + 量表"))):
+        p.center(x, 489, f"EEG{i}", 10.5, 2)
+        p.center(x, 505, detail, 9)
+        # Stop the guides on either side of each checkpoint.
+        for start, end in zip((519, rows[0] + 5, rows[1] + 5), rows):
+            p.line([(x, start), (x, end - 5)], "#94A3B8", 0.8, True)
+    p.center(644, 489, "Washout", 10.5, 2)
+    p.center(644, 505, "洗脱交叉", 9)
+    p.center(724, 497, "独立归因", 10.5, 2)
+
+    arms = [
+        ("Arm A  纯主动轨", (NAVY, NAVY, NAVY), "纯主动效应"),
+        ("Arm B  纯被动轨", (TEAL, TEAL, TEAL), "纯被动效应"),
+        ("Arm C  交替互调轨", (NAVY, TEAL, NAVY), "交替融合增益"),
+    ]
+    for y, (arm, course, effect) in zip(rows, arms):
+        p.text(34, y - 6, arm, 10, 1)
+        for (x, end), center, color in zip(pairwise(checkpoints), blocks, course):
+            p.arrow([(x + 5, y), (end - 5, y)], color, dashed=color == TEAL)
+            p.center(center, y - 13, "MI-FES" if color == NAVY else "TEAS", 9.5, 1)
+        p.arrow([(checkpoints[-1] + 5, y), (684, y)], SLATE, dashed=True)
+        for x in checkpoints:
             p.ax.add_patch(Circle((x, y), 4, fc=WHITE, ec=AMBER, lw=1.2, zorder=3))
-        p.center(707, y, effect, 10, 1)
+        p.center(724, y, effect, 10, 1)
+
+    # Route the EEG2 gate beneath the last MI-FES block, clear of the time axis.
+    y = rows[-1]
+    start, end = checkpoints[2], blocks[2]
+    t = np.linspace(0, np.pi, 40)
+    arc = list(zip(start + (end - start) * (1 - np.cos(t)) / 2, y + 12 + 10 * np.sin(t)))
+    p.arrow([(start, y + 5), *arc, (end, y + 3)], AMBER)
+    p.text((start + end) / 2, y + 35, "门控/调门槛", 9.5, 1, AMBER, "center")
+    p.text(644, y - 13, "反哺下轮穴位", 9.5, 1, AMBER, "center")
 
 
 def roadmap():
