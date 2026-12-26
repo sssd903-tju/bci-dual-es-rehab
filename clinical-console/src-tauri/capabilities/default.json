@@ -1,6 +1,0 @@
-{
-  "identifier": "main-window",
-  "description": "Local simulation workstation",
-  "windows": ["main"],
-  "permissions": ["core:default"]
-}

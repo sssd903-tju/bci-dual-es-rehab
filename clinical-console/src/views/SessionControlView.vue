@@ -1,146 +1,128 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { Brain, Check, ListFilter, Pause, Play, RadioTower, SlidersHorizontal, UserRound, Square, X, MessageSquareText, Zap } from 'lucide-vue-next'
-import { busy, command, connected, events, patient, selected } from '../services/consoleStore'
-import { clock, parsePoints, phaseNames, sideName, type Mode, type Phase, type Side, type Snapshot } from '../types/protocol'
-import PrecisionDial from '../components/PrecisionDial.vue'
-import CorticalTopoMap from '../components/CorticalTopoMap.vue'
-import AcupointAnatomyPanel from '../components/AcupointAnatomyPanel.vue'
-import StimWaveformScope from '../components/StimWaveformScope.vue'
-import TrendChart from '../components/TrendChart.vue'
-import DeqiGaugePanel from '../components/DeqiGaugePanel.vue'
-
-const props = defineProps<{data:Snapshot}>()
-const engine = computed(()=>props.data.engine)
-const mode = ref<Mode>('mi_fes')
-const side = ref<Side>('right')
-const duration = ref(60)
-const points = ref('')
-const mi = computed(()=>props.data.mi_fes)
-const matches = computed(()=>engine.value.patient_id===selected.value && mode.value===engine.value.mode && !!engine.value.session_id)
-const elapsed = computed(()=>matches.value ? engine.value.elapsed_s : 0)
-const live = computed(()=>engine.value.running)
-const gated = computed(()=>busy.value || !connected.value || props.data.hardware.estop_latched)
-const phases = computed<Phase[]>(()=>mode.value==='mi_fes' ? ['rest','cue','imagery','feedback','iti'] :
-  ['baseline','acupoint_stim','post_train_eval','rest'])
-const idx = computed(()=>matches.value ? phases.value.indexOf(engine.value.phase) : -1)
-const confidence = computed(()=>matches.value ? mi.value.confidence : 0)
-const isMi=computed(()=>mode.value==='mi_fes')
-const prescription=computed(()=>parsePoints(points.value))
-function togglePoint(name:string) {
-  if(live.value)return
-  const remaining=prescription.value.filter(p=>p!==name&&!name.split(' ').includes(p))
-  if(remaining.length===prescription.value.length)remaining.push(name)
-  points.value=remaining.join('，')
-}
-const instructions:Record<Phase,string>={
-  idle:'准备就绪后开始训练',rest:'请放松，保持静息',cue:'请注意动作提示',
-  imagery:'请想象手部抓握动作',feedback:'请观察动作反馈',iti:'请放松，等待下一轮',
-  baseline:'请保持放松，采集基线',acupoint_stim:'请留意刺激感受',post_train_eval:'请保持静止，等待评估'
-}
-const guide=computed(()=>{
-  if (!connected.value)return '已断开连接'
-  if (props.data.hardware.estop_latched)return '急停已锁定'
-  if (live.value)return engine.value.paused?'训练已暂停':engine.value.phase==='imagery'?'请想象'+sideName(side.value)+'手部抓握':instructions[engine.value.phase]
-  return matches.value?'训练'+phaseNames[engine.value.state]:instructions.idle
-})
-function eventKind(text:string){
-  if(/急停|故障|保护|不良/.test(text))return '警报'
-  if(text.startsWith('模拟刺激'))return '刺激'
-  if(text.startsWith('得气指数'))return '评估'
-  return text.includes('训练')||text.startsWith('已')?'操作':'阶段'
-}
-watch([patient,()=>engine.value.session_id,live],()=>{
-  if(live.value || (matches.value && engine.value.session_id)) {
-    mode.value=engine.value.mode
-    side.value=mi.value.target_side
-    duration.value=engine.value.duration_s
-    points.value=props.data.teas_deqi.acupoints.join('，')
-  } else {
-    side.value=patient.value?.affected_side || 'right'
-    points.value=patient.value?.acupoint_preset.join('，') || ''
-  }
-},{immediate:true})
-function start() {
-  if(live.value||gated.value||!patient.value||patient.value.archived)return
-  command('session/start',{patient_id:selected.value,mode:mode.value,duration_s:duration.value,
-    target_side:side.value,acupoints:parsePoints(points.value),pace_realtime:true})
-}
+import { computed } from 'vue';
+import { Play, Pause, Square, Hand, SlidersHorizontal, Radio, ScrollText, Check } from 'lucide-vue-next';
+import Hand3DStage from '../components/Hand3DStage.vue';
+import StimWaveformScope from '../components/StimWaveformScope.vue';
+import TrendChart from '../components/TrendChart.vue';
+import Eeg1ReportDialog from '../components/Eeg1ReportDialog.vue';
+import { config, live, gestureId, gestures, patientId, calibration, percent, clock, phaseName, plan, fes, choose, control, locked, showReport, online } from '../services/consoleStore';
+const s = computed(() => live.value!);
+const current = computed(() => s.value.patient_id === patientId.value);
+const phase = computed(() => current.value ? s.value.phase : 'idle');
+const step = computed(() => phase.value === 'complete' ? 3 : phase.value === 'post_resting' ? 2 : ['idle', 'pre_resting', 'aborted'].includes(phase.value) ? 0 : 1);
+const params = [
+  { key: 'current_ma', name: '电流', unit: 'mA', step: .1, min: .1, max: Math.min(config.value!.safety.current_ma, config.value!.safety.step_ma) },
+  { key: 'width_us', name: '脉宽', unit: 'μs', step: 1, min: 1, max: config.value!.safety.width_us },
+  { key: 'frequency_hz', name: '频率', unit: 'Hz', step: 1, min: 1, max: config.value!.safety.frequency_hz }
+] as const;
 </script>
+
 <template>
-  <section class="view">
-    <div class="heading">
-      <div class="segmented modes" role="group" aria-label="训练模式">
-        <button :disabled="live" :aria-pressed="isMi" :class="{chosen:isMi}" @click="mode='mi_fes'"><Brain/>模式 A · 脑控肌肉电刺激 <span>MI-FES</span></button>
-        <button :disabled="live" :aria-pressed="!isMi" :class="{chosen:!isMi}" @click="mode='teas_deqi'"><Zap/>模式 B · 穴位电刺激得气闭环 <span>TEAS-Deqi</span></button>
-      </div>
-      <div class="summary row"><UserRound/><b>{{patient?.name||'未选择患者'}}</b>
-        <template v-if="patient"><span>患侧 {{sideName(patient.affected_side)}}</span><span>FMA-UE {{patient.fma_ue??'—'}}</span><span>{{patient.tcm_syndrome||'未辨证'}}</span></template>
-      </div>
+  <div class="training">
+    <div class="heading row">
+      <h1>训练控制台</h1>
+      <span class="badge" :class="{teal:s.running&&!s.paused}">{{s.paused?'已暂停':phaseName[phase]}}</span>
+      <div class="grow"></div>
+      <template v-if="s.running">
+        <b>试次 {{s.trial}} / {{plan.trials}}　触发 {{s.hits}} 次</b>
+        <button :disabled="!online" @click="control('stop')"><Square/>终止</button>
+        <button class="primary" :disabled="!online" @click="control(s.paused?'resume':'pause')">
+          <Play v-if="s.paused"/>
+          <Pause v-else/>
+          {{s.paused?'继续训练':'暂停训练'}}
+        </button>
+      </template>
+      <template v-else>
+        <button v-if="phase==='complete'&&s.patient_id===patientId" @click="showReport(s.session_id)">
+          查看 EEG1 报告
+        </button>
+        <small>预计 {{clock(plan.pre_seconds+plan.post_seconds+plan.trials*5.6)}}</small>
+        <button class="primary" :disabled="locked||!patientId||s.safety.latched" @click="control('start')">
+          <Play/>
+          开始训练
+        </button>
+      </template>
     </div>
-    <div class="duo cockpit">
-      <form class="panel deck" @submit.prevent="start">
-        <div class="row"><SlidersHorizontal/><h2>训练参数</h2>
-          <span class="badge push dot" :class="{good:live&&!engine.paused}">{{engine.paused?'已暂停':matches?phaseNames[engine.state]:'待机'}}</span>
-        </div>
-        <div class="fields setup" :class="{teas:!isMi}">
-          <label>训练时长 (s)<input type="number" min="1" max="3600" required v-model.number="duration" :disabled="live"></label>
-          <template v-if="isMi">
-            <label>训练侧<select v-model="side" :disabled="live"><option value="left">左侧</option><option value="right">右侧</option></select></label>
-            <label>反馈通道<input readonly :value="'CH '+mi.fes_channel+'  ·  '+sideName(side)+'上肢'"></label>
-          </template>
-          <label v-else>穴位组合（逗号分隔）<input v-model="points" :disabled="live" placeholder="输入穴位或点击下方经络图"></label>
-        </div>
-        <div v-if="!isMi&&prescription.length" class="chips">
-          <button type="button" v-for="(point,i) in prescription" :key="i" :disabled="live" @click="togglePoint(point)">{{point}}<X v-if="!live"/></button>
-        </div>
-        <div class="actions">
-          <button class="primary" :disabled="live||gated||!patient||patient.archived"><Play fill="currentColor"/>开始训练</button>
-          <button type="button" :disabled="!live||gated" @click="command(engine.paused?'session/resume':'session/pause')">
-            <Play v-if="engine.paused"/><Pause v-else/>{{engine.paused?'继续':'暂停'}}
+    <div class="steps row">
+      <div v-for="(title,i) in ['EEG0　静息基线','MI-FES　运动想象与反馈','EEG1　提取检查窗']" :class="{here:step===i,done:step>i}">
+        <i><Check v-if="step>i"/><template v-else>{{i+1}}</template></i>
+        {{title}}
+
+        <small>
+          {{step===i&&s.running?(s.remaining/10).toFixed(1)+' s':[plan.pre_seconds+' s',plan.trials+' 次',plan.post_seconds+' s'][i]}}
+        </small>
+      </div>
+      <progress :max="s.total||1" :value="current?s.elapsed:0"></progress>
+    </div>
+    <div class="training-grid">
+      <section class="panel hand">
+        <div class="row between"><h2><Hand/>目标手势</h2><small>运动引导 · 3D</small></div>
+        <Hand3DStage/>
+        <div class="gesture-options">
+          <button v-for="g in gestures" :title="g.name" :disabled="locked" :class="{selected:gestureId===g.id}" @click="choose(g.id)">
+            {{g.name.split('（')[0]}}
           </button>
-          <button type="button" :disabled="!live||busy" @click="command('session/stop')"><Square/>停止</button>
         </div>
-        <div class="progress">
-          <div class="row"><MessageSquareText/><b aria-live="polite">{{guide}}</b>
-            <b class="push">{{clock(elapsed)}} <span class="muted">/ {{clock(matches&&!live?engine.duration_s:duration||0)}}</span></b>
-          </div>
-          <div class="track"><i :style="{width:(matches?elapsed/engine.duration_s*100:0)+'%'}"/></div>
-          <div class="steps">
-            <div v-for="(phase,i) in phases" :key="phase" :class="{current:i===idx && live,passed:i<idx || (matches&&engine.state==='completed')}">
-              <span><Check v-if="i<idx || (matches&&engine.state==='completed')"/><template v-else>{{i+1}}</template></span>{{phaseNames[phase]}}
-            </div>
-          </div>
-        </div>
-      </form>
-      <section v-if="isMi" class="panel instrument">
-        <div class="row"><Brain/><h2>运动意图解码</h2><span class="badge push dot" :class="{good:mi.intent_active&&connected}">{{!connected?'离线':mi.intent_active?'意图已确认':engine.paused?'已暂停':live?'解码中':matches?'末帧':'等待训练'}}</span></div>
-        <div class="meter-body">
-          <PrecisionDial :value="confidence" label="意图置信度" :marks="[mi.threshold]" percent :color="confidence>=mi.threshold?'var(--teal)':'var(--primary)'"/>
-          <div class="metrics">
-            <div>触发阈值<b class="warn">{{Math.round(mi.threshold*100)}}%</b></div>
-            <div>连续命中<b>{{matches?mi.consecutive_hits:0}} / {{mi.required_hits}}</b></div>
-            <div>冷却剩余<b>{{(matches?mi.cooldown_remaining_s:0).toFixed(1)}} s</b></div>
-          </div>
-        </div>
-        <div class="strip row"><RadioTower/>FES {{!connected?'未知':mi.fes_active?'输出中':'未输出'}}<small class="push">刺激 {{matches?engine.trains_delivered:0}} 组 · {{side==='right'?'C3':'C4'}} 目标区</small></div>
       </section>
-      <DeqiGaugePanel v-else :data="data" :matches="matches"/>
-    </div>
-    <div class="studio">
-      <CorticalTopoMap :data="data" :mode="mode" :side="side" :matches="matches"/>
-      <AcupointAnatomyPanel :data="data" :mode="mode" :side="side" :points="prescription" :matches="matches" @toggle="togglePoint"/>
-      <StimWaveformScope :data="data" :mode="mode" :matches="matches"/>
-    </div>
-    <div class="duo lower">
-      <TrendChart :mode="mode" :data="data" :matches="matches"/>
-      <section class="panel">
-        <div class="row"><ListFilter/><h2>训练事件</h2><small class="push">最新在前 · {{matches?events.length:0}} 条</small></div>
-        <div v-if="matches && events.length" class="feed">
-          <div v-for="event in events"><time>{{event.time}}</time><span class="badge" :data-kind="eventKind(event.text)">{{eventKind(event.text)}}</span>{{event.text}}</div>
+      <section class="panel settings">
+        <h2><SlidersHorizontal/>训练参数</h2>
+        <fieldset :disabled="locked">
+          <div class="row between">
+            <label for="arm">训练方案</label>
+            <select id="arm" v-model="plan.protocol_arm">
+              <option value="arm_a_active">A 组 · 主动训练</option>
+              <option value="arm_c_block1_active">C 组 · 主动首段</option>
+            </select>
+          </div>
+          <div class="three">
+            <label>基线 (s)<input v-model.number="plan.pre_seconds" type="number" min="1" max="180"></label>
+            <label>试次数<input v-model.number="plan.trials" type="number" min="1" max="100"></label>
+            <label>提取 (s)<input v-model.number="plan.post_seconds" type="number" min="1" max="180"></label>
+          </div>
+          <div class="row between divider"><b>FES 刺激参数</b><small>起始上限 {{params[0].max}} mA</small></div>
+          <div v-for="p in params" class="param">
+            <label :for="p.key">{{p.name}}</label>
+            <input type="range" :min="p.min" :max="p.max" :step="p.step" v-model.number="fes[p.key]" :aria-label="p.name">
+            <input type="number" :id="p.key" :min="p.min" :max="p.max" :step="p.step" v-model.number="fes[p.key]">
+            <small>{{p.unit}}</small>
+          </div>
+        </fieldset>
+        <StimWaveformScope/>
+      </section>
+      <section class="panel metrics">
+        <div class="row between">
+          <h2><Radio/>意图解码</h2>
+          <small>
+            {{s.running?s.plan?.decoder:calibration.stats?'CSP + LDA':'ERD'}}
+            · 连续
+            {{config!.dwell}}
+            窗
+          </small>
         </div>
-        <div v-else class="empty">暂无训练事件</div>
+        <div class="row signals">
+          <div class="dial" :style="{'--value':percent(s.mi.confidence)}">
+            <strong>{{percent(s.mi.confidence)}}</strong>
+          </div>
+          <div class="measure">
+            <small>对侧 ERD</small>
+            <b>{{s.mi.valid?s.mi.erd_db.toFixed(1)+' dB':'—'}}</b>
+            <small>驻留 {{s.mi.dwell}} 窗</small>
+          </div>
+          <TrendChart/>
+        </div>
+      </section>
+      <section class="panel feed">
+        <div class="row between"><h2><ScrollText/>事件日志</h2><small>采样时钟</small></div>
+        <div class="scroll" :key="s.events.at(-1)?.sample">
+          <div class="event row" v-for="e in current?[...s.events].reverse():[]">
+            <small>{{clock(e.sample/config!.fs)}}.{{e.sample%250/25}}</small>
+            {{e.label}}
+            <small v-if="e.trial">#{{e.trial}}</small>
+          </div>
+          <div v-if="!current||!s.events.length" class="empty">等待训练开始</div>
+        </div>
       </section>
     </div>
-  </section>
+  </div>
+  <Eeg1ReportDialog/>
 </template>

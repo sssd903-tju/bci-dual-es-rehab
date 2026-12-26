@@ -1,8 +1,9 @@
 <template>
-  <svg viewBox="0 0 48 48" aria-hidden="true" fill="none">
-    <rect width="48" height="48" rx="13" fill="#0F4C81"/>
-    <path d="M7 25h6c5 0 5-13 10-13 6 0 3 23 9 23 4 0 4-10 9-10" stroke="white" stroke-linecap="round" stroke-width="3.3"/>
-    <path d="M10 32h5c8 0 6-14 15-14h6" stroke="#78E1CF" stroke-width="2.6" stroke-linecap="round"/>
-    <circle cx="36" cy="18" r="3.8" fill="#78E1CF"/>
-  </svg>
+  <div class="brand row">
+    <svg viewBox="0 0 40 40" fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+      <path stroke="#0f4c81" d="M18 4C9 4 3 11 3 20s7 16 15 16M22 4c8 0 15 7 15 16s-7 16-15 16"/>
+      <path stroke="#0f766e" d="M4 21h8l4-10 7 18 4-10h9"/>
+    </svg>
+    <div><h1>知行康伴</h1><small>脑机康复工作站</small></div>
+  </div>
 </template>

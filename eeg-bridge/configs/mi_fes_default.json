@@ -1,0 +1,22 @@
+{
+  "fs": 250,
+  "channels": ["Fz", "FCz", "C3", "Cz", "C4", "CP3", "CP4", "Pz"],
+  "trials": 3,
+  "pre_seconds": 4,
+  "post_seconds": 4,
+  "tau_mi": 0.7,
+  "dwell": 3,
+  "refractory_seconds": 2,
+  "impedance_kohm": 20,
+  "safety": {
+    "current_ma": 25, "width_us": 400, "frequency_hz": 50, "charge_uc": 10,
+    "duration_ms": 5000, "step_ma": 5, "watchdog_s": 1
+  },
+  "gestures": {
+    "hand_open":       {"channel": 1, "current_ma": 5, "width_us": 250, "frequency_hz": 30},
+    "full_grasp":      {"channel": 2, "current_ma": 5, "width_us": 280, "frequency_hz": 32},
+    "pinch_grip":      {"channel": 3, "current_ma": 3, "width_us": 200, "frequency_hz": 25},
+    "wrist_extension": {"channel": 4, "current_ma": 4, "width_us": 250, "frequency_hz": 30},
+    "tripod_grasp":    {"channel": 5, "current_ma": 4, "width_us": 225, "frequency_hz": 28}
+  }
+}

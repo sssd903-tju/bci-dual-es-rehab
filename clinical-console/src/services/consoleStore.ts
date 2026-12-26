@@ -1,222 +1,167 @@
-import { computed, ref, shallowRef } from 'vue'
-import { invoke, isTauri } from '@tauri-apps/api/core'
-import { clock, phaseNames, type PatientProfile, type SessionSummary, type Snapshot } from '../types/protocol'
+import { ref, computed, reactive, shallowRef, watch } from 'vue';
+import type { Patient, Config, State, Gesture, GestureId, Arm, Fes, Calibration, HistoryRow, EEG1Handoff, Phase } from '../types/protocol';
+export const phaseName: Record<Phase, string> = { idle: '待机', pre_resting: '基线采集', rest: '静息', cue: '动作提示', imagery: '运动想象', feedback: '动作反馈', iti: '试次间隔', post_resting: '提取 EEG1', complete: '已完成', aborted: '已终止' };
+export const config = shallowRef<Config>();
+export const patients = ref<Patient[]>([]), gestures = ref<Gesture[]>([]);
+export const patientId = ref(''), gestureId = ref<GestureId>('hand_open');
+export const patient = computed(() => patients.value.find(p => p.patient_id === patientId.value));
+export const gesture = computed(() => gestures.value.find(g => g.id === gestureId.value));
+export const plan = reactive({ protocol_arm: 'arm_a_active' as Arm, trials: 3, pre_seconds: 4, post_seconds: 4 });
+export const fes = reactive<Fes>({ current_ma: 5, width_us: 250, frequency_hz: 30 });
+export const charge = computed(() => fes.current_ma * fes.width_us / 1000);
+export const live = shallowRef<State>(), online = ref(false), error = ref(''), busy = ref(false);
+export const locked = computed(() => !!live.value?.running || !online.value || busy.value);
+export const historyRows = ref<HistoryRow[]>([]), report = ref<EEG1Handoff>();
+export const calibration = ref<Calibration>({ saved: false, stats: null });
+export const trend = shallowRef<number[]>([]), samples = shallowRef<number[][]>([]);
+export const preview = ref(true);
+export const percent = (x: number) => Math.round(x * 100) + '%';
 
-interface BridgeEndpoint {
-  url: string
-  port: number
-  pid: number
-  data_dir: string
-  launch_mode: string
-  running: boolean
-  last_error: string | null
-}
-interface SystemInfo {
-  host: string
-  port: number
-  pid: number
-  data_dir: string
-  frozen: boolean
-}
-export const desktop = isTauri()
-export const desktopInfo = shallowRef<BridgeEndpoint>()
-export const systemInfo = shallowRef<SystemInfo>()
-export const desktopStarting = ref(desktop)
-export const snapshot = shallowRef<Snapshot>()
-export const patients = ref<PatientProfile[]>([])
-export const selected = ref('')
-export const patient = computed(()=>patients.value.find(p=>p.id === selected.value))
-export const historyRows = ref<SessionSummary[]>([])
-export const connected = ref(false)
-export const error = ref('')
-export const base = ref(desktop ? '' : localStorage.getItem('bridge') || '')
-export const busy = ref(false)
-export const events = ref<{time:string, text:string}[]>([])
-export const trend = ref<{t:number, value:number|null, second:number}[]>([])
-let source: EventSource | undefined
-let retryTimer: number | undefined
-let generation = 0
-let historyRequest = 0
-
-async function request<T>(path:string, data?:object, method='POST'): Promise<T> {
-  const res = await fetch(base.value + '/api/' + path, {
-    method: data ? method : 'GET',
-    headers: data ? {'Content-Type':'application/json'} : {},
-    body: JSON.stringify(data), signal: AbortSignal.timeout(10000),
-  })
-  if (!res.headers.get('content-type')?.includes('application/json')) throw Error('桥服务未响应')
-  const result = await res.json()
-  if (!res.ok) throw Error(result.error || '操作失败')
-  return result
+export function clock(seconds: number) {
+  return [Math.floor(seconds / 60), Math.floor(seconds % 60)].map(x => String(x).padStart(2, '0')).join(':');
 }
 
-export async function refreshPatients() {
-  const gen = generation
-  const {patients:list} = await request<{patients:PatientProfile[]}>('patients')
-  if (gen !== generation) return
-  patients.value = list
-  if (!patient.value) selected.value = list.find(p=>!p.archived)?.id || list[0]?.id || ''
+async function api<T>(path: string, data?: unknown): Promise<T> {
+  const r = await fetch('/api/' + path, data === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  if (!r.ok)
+    throw Error((await r.json()).error || '请求失败');
+  return r.json();
 }
-export async function refreshHistory() {
-  const seq = ++historyRequest
-  historyRows.value = []
-  if (!selected.value) return
+
+async function guarded(fn: () => Promise<void>) {
   try {
-    const result = await request<{sessions:SessionSummary[]}>('sessions?patient_id='+encodeURIComponent(selected.value))
-    if (seq === historyRequest) historyRows.value = result.sessions
-  } catch (e) { if (seq === historyRequest) error.value = String(e) }
+    error.value = '';
+    await fn();
+  }
+  catch (e) {
+    error.value = e instanceof Error ? e.message : '连接失败';
+  }
 }
 
-function accept(next:Snapshot) {
-  const old = snapshot.value?.instance_id === next.instance_id ? snapshot.value : undefined
-  if (old && next.revision <= old.revision) return
-  const e = next.engine
-  const fresh = old?.engine.session_id !== e.session_id
-  if (fresh) { trend.value = []; events.value = [] }
-  const log = (text:string)=>events.value.unshift({time:clock(e.elapsed_s),text})
-  if (e.running) selected.value = e.patient_id
-  if (fresh && e.running) log('开始训练 · '+e.patient_name)
-  if (e.session_id && (fresh || old?.engine.phase !== e.phase)) log(phaseNames[e.phase])
-  if (e.trains_delivered > (fresh ? 0 : old?.engine.trains_delivered || 0))
-    log('模拟刺激 · 第 '+e.trains_delivered+' 组')
-  const d = next.teas_deqi
-  if (d.evaluations_count > (fresh ? 0 : old?.teas_deqi.evaluations_count || 0))
-    log('得气指数 '+d.deqi_index.toFixed(2)+' · '+d.action)
-  if (e.running && e.paused !== !!old?.engine.paused) log(e.paused?'暂停训练':'继续训练')
-  if (next.hardware.estop_latched && !old?.hardware.estop_latched) log('急停 · '+next.hardware.estop_reason)
-  if (!e.running && e.session_id && (fresh || old?.engine.running)) {
-    log(phaseNames[e.state])
-    void refreshHistory()
-  }
-  events.value.splice(60)
-  if (e.session_id && trend.value.at(-1)?.t !== e.elapsed_s) {
-    const mi = e.mode === 'mi_fes'
-    trend.value.push({t:e.elapsed_s, value:mi ? next.mi_fes.confidence : d.evaluations_count ? d.deqi_index : null,
-      second:mi ? next.mi_fes.threshold : d.current_ma})
-    while (trend.value[0]?.t < e.elapsed_s-60 || trend.value.length > 600) trend.value.shift()
-  }
-  snapshot.value = next
+export function choose(id: GestureId, params = config.value?.gestures[id]) {
+  gestureId.value = id;
+  preview.value = true;
+  if (params)
+    Object.assign(fes, { current_ma: params.current_ma, width_us: params.width_us, frequency_hz: params.frequency_hz });
 }
 
-export async function startConsole() {
-  if (!desktop) return connect()
-  const gen = generation
-  const deadline = Date.now() + 18000
+export function select(p: Patient) {
+  patientId.value = p.patient_id;
+  choose(p.default_gesture);
+}
+
+function selection() { return { patient_id: patientId.value, gesture_id: gestureId.value }; }
+
+export function calibrate(action: string) {
+  const key = selection();
+  return guarded(async () => {
+    const result = await api<Calibration>('calibration/' + action, key);
+    if (key.patient_id === patientId.value && key.gesture_id === gestureId.value)
+      calibration.value = result;
+  });
+}
+
+export function history() {
+  const id = patientId.value;
+  if (id)
+    return guarded(async () => {
+      const rows = await api<HistoryRow[]>('history?patient_id=' + encodeURIComponent(id));
+      if (id === patientId.value)
+        historyRows.value = rows;
+    });
+}
+watch([patientId, gestureId, () => patient.value?.affected_side], () => { calibration.value = { saved: false, stats: null }; if (patientId.value)
+  calibrate('status'); });
+watch(patientId, () => { historyRows.value = []; trend.value = []; history(); });
+
+export function showReport(id: string) {
+  return guarded(async () => { report.value = await api<EEG1Handoff>('report?' + new URLSearchParams({ patient_id: patientId.value, session_id: id })); });
+}
+
+export async function savePatient(data: Patient) {
+  let success = false;
+  await guarded(async () => {
+    const saved = await api<Patient>('patients', data);
+    patients.value = [...patients.value.filter(p => p.patient_id !== saved.patient_id), saved];
+    const next = saved.archived ? patients.value.find(p => !p.archived) : saved;
+    if (next)
+      select(next);
+    else
+      patientId.value = '';
+    success = true;
+  });
+  return success;
+}
+
+function ingest(s: State) {
+  const prev = live.value;
+  const fresh = prev?.session_id !== s.session_id;
+  if (fresh) {
+    samples.value = [];
+    trend.value = [];
+  }
+  if (s.running && s.plan && (fresh || !prev?.running)) {
+    const p = s.plan;
+    patientId.value = s.patient_id;
+    choose(p.gesture_id, p.fes);
+    Object.assign(plan, { protocol_arm: p.protocol_arm, trials: p.trials, pre_seconds: p.pre_seconds, post_seconds: p.post_seconds });
+  }
+  const count = s.eeg.end - (fresh ? 0 : prev?.eeg.end ?? 0);
+  if (count > s.eeg.samples.length) samples.value = [];
+  if (count > 0) {
+    samples.value = samples.value.concat(s.eeg.samples.slice(-count)).slice(-1000);
+  }
+  if (s.running && !s.paused && s.elapsed !== prev?.elapsed) {
+    const ticks = fresh ? 1 : Math.max(0, Math.min(150, s.elapsed - (prev?.elapsed ?? 0)));
+    trend.value = [...trend.value, ...Array(ticks).fill(s.mi.confidence)].slice(-150);
+  }
+  if (prev?.running && !s.running) {
+    history();
+    preview.value = false;
+  }
+  live.value = s;
+}
+
+export async function control(action: string, operator_id = '') {
+  const path = action.includes('estop') ? action : 'session/' + action;
+  busy.value = true;
+  await guarded(async () => ingest(await api<State>(path, action === 'start' ? { ...selection(), ...plan, fes } : { operator_id })));
+  busy.value = false;
+}
+let source: EventSource;
+
+export async function connect() {
   try {
-    while (gen === generation) {
-      const info = await invoke<BridgeEndpoint>('get_bridge_endpoint')
-      if (gen !== generation) return
-      desktopInfo.value = info
-      if (info.running && info.url) return connect(info.url)
-      if (info.last_error || Date.now() >= deadline) throw Error(info.last_error || '桥服务启动超时')
-      await new Promise(resolve=>window.setTimeout(resolve, 250))
+    const data = await api<{
+      patients: Patient[];
+      gestures: Gesture[];
+      config: Config;
+      state: State;
+    }>('bootstrap');
+    const reconnecting = !!live.value;
+    config.value = data.config;
+    patients.value = data.patients;
+    gestures.value = data.gestures;
+    if (!live.value) {
+      const { trials, pre_seconds, post_seconds } = data.config;
+      Object.assign(plan, { trials, pre_seconds, post_seconds });
     }
-  } catch (e) { error.value = String(e) }
-  finally { desktopStarting.value = false }
-}
-
-export async function restartDesktopBridge() {
-  if (!desktop || desktopStarting.value || busy.value) return
-  if (desktopInfo.value?.running && (snapshot.value?.engine.running || snapshot.value?.hardware.estop_latched)) {
-    error.value = '请先结束训练并按流程解除急停'
-    return
-  }
-  desktopStarting.value = true
-  disconnect()
-  const gen = generation
-  try {
-    const info = await invoke<BridgeEndpoint>('restart_bridge')
-    if (gen !== generation) return
-    desktopInfo.value = info
-    connect(info.url)
-  } catch (e) {
-    error.value = String(e)
-    desktopInfo.value = await invoke<BridgeEndpoint>('get_bridge_endpoint').catch(()=>undefined)
-  } finally { desktopStarting.value = false }
-}
-
-export async function openDesktopDataDir() {
-  if (!desktop) return
-  try { await invoke('open_data_dir') }
-  catch (e) { error.value = String(e) }
-}
-
-export function connect(url = base.value) {
-  window.clearTimeout(retryTimer)
-  source?.close()
-  const gen = ++generation
-  base.value = url
-  if (!desktop) localStorage.setItem('bridge',url)
-  systemInfo.value = undefined
-  connected.value = false
-  error.value = ''
-  snapshot.value = undefined
-  patients.value = []
-  selected.value = ''
-  historyRows.value = []
-  historyRequest++
-  openStream(url, gen)
-}
-
-function openStream(url:string, gen:number) {
-  const stream = source = new EventSource(url+'/api/stream')
-  stream.onopen = ()=>{
-    if (gen !== generation) return
-    void request<SystemInfo>('system/info').then(info=>{
-      if (gen === generation) systemInfo.value = info
-    }).catch(()=>{}) // Older browser bridges do not expose runtime metadata.
-    void refreshPatients().catch(e=>error.value=String(e))
-    void request<Snapshot>('state').then(s=>{if (gen === generation) accept(s)}).catch(()=>{})
-  }
-  stream.addEventListener('telemetry', ev=>{
-    if (gen !== generation) return
-    const next:Snapshot = JSON.parse(ev.data)
-    connected.value = true
-    accept(next)
-  })
-  stream.onerror = ()=>{
-    if (gen !== generation) return
-    connected.value = false
-    if (desktop) {
-      void invoke<BridgeEndpoint>('get_bridge_endpoint').then(info=>{
-        if (gen !== generation || !info.last_error) return
-        desktopInfo.value = info
-        error.value = info.last_error
-        if (!info.running) disconnect()
-      }).catch(()=>{})
+    if (!patient.value || patient.value.archived) {
+      const first = data.patients.find(p => !p.archived);
+      if (first)
+        select(first);
     }
-    // A non-200 proxy response can terminate native EventSource retries.
-    if(stream.readyState === EventSource.CLOSED) {
-      retryTimer = window.setTimeout(()=>openStream(url,gen),2500)
+    ingest(data.state);
+    if (reconnecting && patientId.value) {
+      calibrate('status');
+      history();
     }
+    source = new EventSource('/api/stream');
+    source.onmessage = e => { online.value = true; ingest(JSON.parse(e.data)); };
+    source.onerror = () => { source.close(); online.value = false; setTimeout(connect, 1800); };
   }
-}
-export function disconnect() {
-  generation++
-  connected.value = false
-  window.clearTimeout(retryTimer)
-  source?.close()
-}
-
-export async function command(path:string, data:object={}) {
-  const emergency = path === 'safety/estop'
-  if (busy.value && !emergency) return false
-  const gen = generation
-  if (!emergency) busy.value = true
-  error.value = ''
-  try {
-    const next = await request<Snapshot>(path,data)
-    if (gen === generation) accept(next)
-    return true
-  } catch (e) { error.value = String(e); return false }
-  finally { if (!emergency) busy.value = false }
-}
-
-export async function savePatient(fields:Partial<PatientProfile>, id?:string) {
-  busy.value = true
-  try {
-    const saved = await request<PatientProfile>(id?'patients/'+id:'patients',fields,id?'PATCH':'POST')
-    await refreshPatients()
-    selected.value = saved.id
-  } finally { busy.value = false }
+  catch {
+    online.value = false;
+    setTimeout(connect, 1800);
+  }
 }
