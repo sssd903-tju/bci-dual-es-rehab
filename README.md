@@ -1,27 +1,32 @@
-# 知行康伴 · EEG0 → 运动想象 → 肌肉电刺激 → 提取 EEG1
+# 脑机双模电刺激 · 中西医融合卒中康复工作台
 
-本仓库实现 [MI-FES 系统规格](docs/MI_FES_EEG1_SYSTEM_SPEC.md) 中的主动训练模块。Python 信号桥维护采样时钟、解码、互锁和记录，Vue 控制台通过 REST 提交操作，通过 SSE 接收状态。控制台关闭或断线不会自动结束桥端会话。
+本仓库实现 [MI-FES 系统规格](docs/MI_FES_EEG1_SYSTEM_SPEC.md) 中的主动训练模块。训练从 EEG0 静息基线开始，经过运动想象与模拟电刺激反馈，最后提取 EEG1。Tauri v2 桌面端管理本机 Python 信号桥，Vue 界面通过 REST 提交操作，通过 SSE 接收状态。采样时钟、解码、互锁和记录均由信号桥维护。
 
 **仅用于软件仿真与台架协议开发。** 启动器固定使用合成脑电、虚构档案和模拟刺激应答。界面中的电流、肌群映射、校准分数和策略提示只用于复现软件行为。没有人体试验、硬件安全或临床有效性验证。禁止用于人体刺激、真实患者档案或临床决策。服务无鉴权，本地记录为明文，只监听回环地址。
 
 ## 在 macOS 上运行
 
-1. 双击 [启动信号解码桥.command](启动信号解码桥.command)，保留终端窗口。
-2. 双击 [启动临床控制台.command](启动临床控制台.command)，浏览器打开 <http://127.0.0.1:5173>。Vite 将 `/api` 代理到 <http://127.0.0.1:8780>。已有生产构建时也可只运行信号桥，直接访问 8780。
-3. 在左栏选择虚构档案。林晓川展示右手，周明月展示左手。选择手势、拖动模型旋转、滚轮缩放，或切换静息预览。修改患侧、评分、证型、备注和默认手势时，点击「患者档案」旁的文件夹。
+1. 双击 [启动临床控制台.command](启动临床控制台.command)。启动器优先打开本仓库内的 `脑机双模电刺激.app`。没有构建产物时，启动器运行 `npm run tauri dev`，首次编译可能需要几分钟。桌面窗口自动连接信号桥，无需另开浏览器或启动后端。
+2. 在左栏展开「患者档案」选择虚构档案。林晓川展示右手，周明月展示左手。用铅笔按钮修改患侧、评分、证型、备注和默认手势，用加号新建档案。展开「查看已归档」可恢复档案。
+3. 在「训练控制台」选择手势，拖动模型旋转，滚轮缩放，或切换静息预览。
 4. 选择 A 组或 C 组首段。默认 EEG0 与 EEG1 各 4 秒，中间 3 次试次，全程 24.8 秒。点击「开始训练」。两端静息窗可独立配置为 1–180 秒。
 5. 在「信号监测」查看 8 导联原始波形、阻抗、消隐计数与对侧 μ 变化。「冻结」只冻结波形。训练结束后在「训练记录」打开 EEG1 报告，展开 JSON。
-6. 暂停会停止模拟输出。继续时重新授权，受中断的刺激串不会重发。急停锁存后须输入非空操作员编号，确认停止应答才能解锁。解锁不会重启训练。退出前先结束会话，再在各终端按 Control-C。
+6. 按空格键暂停或继续。编辑表单、操作按钮或打开对话框时保留原有键盘行为。暂停会停止模拟输出。继续时重新授权，受中断的刺激串不会重发。急停锁存后须输入非空操作员编号，确认停止应答才能解锁。解锁不会重启训练。
+7. 桌面端退出时向托管信号桥发送 SIGTERM。信号桥停止模拟输出，将未完成的会话保存为已中止，不生成 EEG1 报告。桌面端最多等待 2.5 秒，超时会强制终止进程。请先正常结束训练，确保记录完整。
 
-运行环境为 Python 3.11、NumPy、SciPy 和现有的 `clinical-console/node_modules`。串口台架适配器按需导入 pyserial。无需 MetaBCI、FastAPI 或其他服务。也可在仓库根目录的两个终端分别执行以下命令。
+### 本机环境与调试
+
+如果项目放在「下载」文件夹，macOS 首次打开应用时可能询问是否允许访问该文件夹。工作台需要读取项目中的信号桥和写入仿真记录。允许访问后，工作台会自动继续连接。
+
+运行需要项目目录、Python 3.11、NumPy 和 SciPy。桌面端优先使用 `/Library/Frameworks/Python.framework/Versions/3.11/bin/python3`，找不到时使用 PATH 上的 `python3`。开发与打包还需要本机 Rust 工具链、已缓存的 Cargo 依赖和已有的 `clinical-console/node_modules`。串口台架适配器按需导入 pyserial。
+
+桌面信号桥使用系统分配的回环端口。可在「系统设置」查看地址和进程号，打开记录目录，或在待机时重启信号桥。需要更新本机应用时，在仓库根目录执行以下命令。
 
 ```sh
-PYTHONPATH=eeg-bridge /Library/Frameworks/Python.framework/Versions/3.11/bin/python3 -m eeg_bridge.server
+CARGO_NET_OFFLINE=true /opt/homebrew/bin/npm --prefix clinical-console run tauri build -- --bundles app -- --offline
 ```
 
-```sh
-/opt/homebrew/bin/npm --prefix clinical-console run dev
-```
+如需单独调试后端，双击 [启动信号解码桥.command](启动信号解码桥.command)。已有前端构建时可直接访问 <http://127.0.0.1:8780>。开发时也可以另开终端运行 `/opt/homebrew/bin/npm --prefix clinical-console run dev` 并访问 <http://127.0.0.1:5173>。关闭浏览器不会终止独立信号桥，结束调试时在其终端按 Control-C。
 
 ## 采集与判决
 
@@ -41,7 +46,7 @@ PYTHONPATH=eeg-bridge /Library/Frameworks/Python.framework/Versions/3.11/bin/pyt
 
 ## 数据与模块交接
 
-档案保存在 `recordings/patients.json`，模型位于 `recordings/<patient_id>/models/`。每次会话独立写入 `recordings/<patient_id>/<session_id>/`。
+桌面端使用 `eeg-bridge/recordings/`。独立信号桥沿用仓库根目录下的 `recordings/`，也可用 `--recordings` 指定目录。两个默认目录各自保存数据。目录中的 `patients.json` 保存档案，`<patient_id>/models/` 保存模型。每次会话独立写入 `<patient_id>/<session_id>/`。
 
 | 文件 | 内容 |
 | --- | --- |
@@ -81,6 +86,8 @@ POST 请求使用 JSON 对象。无参数时传 `{}`。前后端字段见 [Pytho
 ```sh
 PYTHONPATH=eeg-bridge /Library/Frameworks/Python.framework/Versions/3.11/bin/python3 -m unittest discover -s eeg-bridge/tests -v
 /opt/homebrew/bin/npm --prefix clinical-console run build
+PATH="/opt/homebrew/bin:$PATH" cargo check --offline --manifest-path clinical-console/src-tauri/Cargo.toml
+PATH="/opt/homebrew/bin:$PATH" cargo test --offline --manifest-path clinical-console/src-tauri/Cargo.toml --lib
 ```
 
-测试使用临时目录、内存串口和内存 HTTP/SSE 请求，不绑定端口。生产构建复制左右手 GLB 及 [Godot XR Tools MIT 许可](clinical-console/public/models/LICENSE-MIT-godot-xr-tools.txt)。WebGL 2 不可用时保留文字动作提示。
+Python 测试使用临时目录、内存串口和内存 HTTP/SSE 请求。Rust 测试使用短时子进程检查启动、重启、超时与退出。生产构建复制左右手 GLB 及[手部模型 MIT 许可](clinical-console/public/models/LICENSE-MIT-hand-models.txt)。WebGL 2 不可用时保留文字动作提示。

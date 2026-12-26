@@ -1,7 +1,10 @@
 """Loopback research demo. One state owner, independent SSE subscribers."""
 
+import argparse
 import json
 import mimetypes
+import os
+import signal
 import threading
 import time
 from dataclasses import asdict
@@ -16,6 +19,15 @@ from .types import GestureId
 
 ROOT = Path(__file__).resolve().parents[2]
 DIST = ROOT / "clinical-console/dist"
+CONSOLE_ORIGINS = {
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "http://127.0.0.1:5173",
+    "http://localhost:5173",
+    "http://127.0.0.1:8780",
+    "http://localhost:8780",
+}
 
 
 def encode(data):
@@ -34,13 +46,28 @@ class Service:
         self.engine = SessionEngine(root)
         self.models = {}
         self.lock = threading.RLock()
+        self.closed = threading.Event()
+
+    def close(self):
+        with self.lock:
+            if self.closed.is_set():
+                return
+            self.closed.set()
+            try:
+                # Abort stops active output before writing the partial recording.
+                self.engine.abort("服务关闭")
+            finally:
+                self.engine.interlock.close()
 
     def tick(self):
         with self.lock:
-            self.engine.tick()
+            if not self.closed.is_set():
+                self.engine.tick()
 
     def dispatch(self, method, url, body=None):
         with self.lock:
+            if self.closed.is_set():
+                return 503, {"error": "服务已关闭"}
             try:
                 parts = urlsplit(url)
                 params = (
@@ -162,8 +189,30 @@ def static_file(path, root=DIST):
     return target
 
 
-def handler(service):
+def handler(service, serve_static=True):
     class Handler(BaseHTTPRequestHandler):
+        def console_origin(self):
+            if getattr(self, "path", "").startswith("/api/"):
+                origin = getattr(self, "headers", {}).get("Origin")
+                if origin in CONSOLE_ORIGINS:
+                    return origin
+            return None
+
+        def end_headers(self):
+            if origin := self.console_origin():
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
+            super().end_headers()
+
+        def do_OPTIONS(self):
+            if not self.console_origin():
+                self.send_error(403)
+                return
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.end_headers()
+
         def reply(self, status, data, mime="application/json"):
             self.send_response(status)
             self.send_header("Content-Type", mime)
@@ -184,15 +233,15 @@ def handler(service):
                 self.send_header("X-Accel-Buffering", "no")
                 self.end_headers()
                 try:
-                    while True:
+                    while not service.closed.is_set():
                         self.wfile.write(sse(service.dispatch("GET", "/api/state")[1]))
                         self.wfile.flush()
-                        time.sleep(0.1)
+                        service.closed.wait(0.1)
                 except (BrokenPipeError, ConnectionResetError):
                     return
             elif self.path.startswith("/api/"):
                 self.api()
-            elif file := static_file(self.path):
+            elif serve_static and (file := static_file(self.path)):
                 self.reply(
                     200,
                     file.read_bytes(),
@@ -218,39 +267,79 @@ def handler(service):
     return Handler
 
 
-def main():
-    service = Service(ROOT / "recordings")
-    done = threading.Event()
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Local MI-FES simulation bridge")
+    parser.add_argument(
+        "--host", choices=("127.0.0.1", "localhost"), default="127.0.0.1"
+    )
+    parser.add_argument("--port", type=int, default=8780)
+    parser.add_argument("--no-static", action="store_true")
+    parser.add_argument("--recordings", type=Path, default=ROOT / "recordings")
+    args = parser.parse_args(argv)
+    service = Service(args.recordings)
+    stopping = False
+
+    def request_stop(*_):
+        # Never take a lock or call shutdown() from the serving thread's handler.
+        nonlocal stopping
+        stopping = True
+
+    def watch_parent():
+        # A dedicated stdin pipe closes even if the desktop parent crashes.
+        try:
+            while os.read(0, 1024):
+                pass
+        finally:
+            request_stop()
 
     def loop():
-        while not done.is_set():
+        while not stopping and not service.closed.is_set():
             start = time.monotonic()
             try:
                 service.tick()
             except Exception as exc:
                 with service.lock:
+                    if service.closed.is_set():
+                        return
                     service.engine.abort(f"异常终止 {exc}", True)
                 print("Acquisition fault", exc, flush=True)
                 # A new session rebuilds the source and DSP state. Keep the worker
                 # available for recovery after explicit operator acknowledgement.
                 while service.engine.interlock.latched:
-                    if done.wait(0.1):
+                    if service.closed.wait(0.1):
                         return
-            done.wait(max(0, 0.1 - (time.monotonic() - start)))
+            service.closed.wait(max(0, 0.1 - (time.monotonic() - start)))
 
-    with ThreadingHTTPServer(("127.0.0.1", 8780), handler(service)) as http:
-        worker = threading.Thread(target=loop, daemon=True)
-        worker.start()
-        print("MI-FES · simulation only · http://127.0.0.1:8780", flush=True)
+    previous = {
+        sig: signal.signal(sig, request_stop) for sig in (signal.SIGTERM, signal.SIGINT)
+    }
+    worker = threading.Thread(target=loop, daemon=True)
+    try:
+        with ThreadingHTTPServer(
+            (args.host, args.port), handler(service, serve_static=not args.no_static)
+        ) as http:
+            host, port = http.server_address
+            print(
+                "EEG_BRIDGE_READY",
+                encode(dict(host=host, port=port, pid=os.getpid())).decode(),
+                flush=True,
+            )
+            if not args.no_static:
+                print(f"MI-FES · simulation only · http://{host}:{port}", flush=True)
+            if os.getenv("EEG_BRIDGE_PARENT_PIPE") == "1":
+                threading.Thread(target=watch_parent, daemon=True).start()
+            worker.start()
+            http.timeout = 0.1
+            while not stopping:
+                http.handle_request()
+    finally:
         try:
-            http.serve_forever()
-        except KeyboardInterrupt:
-            pass
+            service.close()
+            if worker.is_alive():
+                worker.join()
         finally:
-            done.set()
-            worker.join()
-            service.engine.abort("服务关闭")
-            service.engine.interlock.close()
+            for sig, original in previous.items():
+                signal.signal(sig, original)
 
 
 if __name__ == "__main__":
