@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { RefreshCw } from "lucide-vue-next";
 import TrendChart, { type ChartPoint } from "../components/TrendChart.vue";
 import { historyRows, history, showReport, gestures, online, locked, patientId } from "../services/consoleStore";
 import type { Arm, GestureId, HistoryRow } from "../types/protocol";
@@ -63,7 +62,7 @@ const chartPoints = computed<ChartPoint[]>(() => {
 <template>
   <header class="page-heading">
     <h1 class="page-title">训练记录</h1>
-    <button class="btn" :disabled="!online || !patientId" @click="history"><RefreshCw :size="14" />刷新</button>
+    <button class="btn" :disabled="!online || !patientId" @click="history">刷新</button>
   </header>
 
   <section class="analytics">

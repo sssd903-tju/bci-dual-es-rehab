@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { ChevronDown, Pencil, Plus } from "lucide-vue-next";
 import { patient, patients, gestures, historyRows, locked, select, savePatient, live } from "../services/consoleStore";
 import type { Patient } from "../types/protocol";
 
@@ -42,19 +41,18 @@ async function save(archived = false) {
     <div class="row-between archive-heading">
       <span class="nav-caption">患者档案</span>
       <div class="row">
-        <button class="icon-action" title="编辑当前档案" aria-label="编辑当前档案"
+        <button class="text-action" title="编辑当前档案" aria-label="编辑当前档案"
           :aria-expanded="!!draft?.patient_id" :disabled="locked || !patient"
-          @click="draft?.patient_id ? closeEditor() : editPatient(patient)"><Pencil :size="15" /></button>
-        <button class="icon-action" title="新建患者档案" aria-label="新建患者档案"
+          @click="draft?.patient_id ? closeEditor() : editPatient(patient)">编辑</button>
+        <button class="text-action" title="新建患者档案" aria-label="新建患者档案"
           :aria-expanded="draft?.patient_id === ''" :disabled="locked"
-          @click="draft?.patient_id === '' ? closeEditor() : editPatient()"><Plus :size="16" /></button>
+          @click="draft?.patient_id === '' ? closeEditor() : editPatient()">新建</button>
       </div>
     </div>
     <details v-show="!draft" ref="picker" class="patient-picker">
       <summary :title="patient?.patient_id">
         <span class="patient-switcher-name">{{ patient?.name ?? "选择患者" }}</span>
-        <span v-if="patient" class="side-badge">{{ patient.affected_side === 'left' ? '左侧' : '右侧' }}</span>
-        <ChevronDown :size="16" aria-hidden="true" />
+        <span v-if="patient" class="patient-side">{{ patient.affected_side === 'left' ? '左侧' : '右侧' }}</span>
       </summary>
       <button v-if="archivedCount" class="archive-toggle" :aria-expanded="showArchived" @click="showArchived = !showArchived">
         {{ showArchived ? "收起已归档" : "查看已归档" }} ({{ archivedCount }})
@@ -63,7 +61,7 @@ async function save(archived = false) {
         <template v-for="p in showArchived ? patients : activePatients" :key="p.patient_id">
           <button v-if="p.patient_id !== patient?.patient_id" class="patient-list-item" :disabled="locked" @click="selectPatient(p)">
             <span class="patient-switcher-name">{{ p.name }}{{ p.archived ? " · 已归档" : "" }}</span>
-            <span class="side-badge">{{ p.affected_side === 'left' ? '左侧' : '右侧' }}</span>
+            <span class="patient-side">{{ p.affected_side === 'left' ? '左侧' : '右侧' }}</span>
             <small>{{ p.patient_id }} · FMA-UE {{ p.fma_ue }} · MAS {{ p.mas }}</small>
           </button>
         </template>
@@ -101,6 +99,8 @@ async function save(archived = false) {
 
 <style scoped>
 .patient-switcher-name { min-width: 0; overflow-wrap: anywhere; }
+.patient-picker summary::after { content: "展开"; flex: none; font-size: var(--fs-meta); font-weight: 500; color: var(--primary); }
+.patient-picker[open] summary::after { content: "收起"; }
 .patient-picker[open] + .patient-metrics { display: none; }
 .patient-list-item:disabled { color: var(--muted); }
 .patient-metrics {

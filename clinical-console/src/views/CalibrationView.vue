@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { Save, FolderOpen, Play } from "lucide-vue-next";
+import { Play } from "lucide-vue-next";
 import CalibrationMetrics from "../components/CalibrationMetrics.vue";
 import DeleteButton from "../components/DeleteButton.vue";
 import Hand3DStage from "../components/Hand3DStage.vue";
@@ -27,11 +27,13 @@ async function updateModel(action: "run" | "save" | "load" | "reset") {
 
   <div class="calibration-workbench workflow-grid tabular">
     <section class="setup-pane" aria-labelledby="setup-title">
-      <div class="section-header">
+      <Hand3DStage>
         <h2 id="setup-title">选择校准手势</h2>
-        <span class="status-text" v-if="affectedSide">患侧 · {{ affectedSide === "left" ? "左手" : "右手" }}</span>
+      </Hand3DStage>
+      <div class="row-between status-text">
+        <span v-if="affectedSide">患侧 · {{ affectedSide === "left" ? "左手" : "右手" }}</span>
+        <span v-if="gesture">CH{{ gesture.channel }} · {{ gesture.muscle }}</span>
       </div>
-      <Hand3DStage />
       <div class="segmented" role="group" aria-label="校准手势">
         <button v-for="g in gestures" :key="g.id" :title="g.name" :disabled="disabled"
           :class="{ active: gestureId === g.id }" :aria-pressed="gestureId === g.id" @click="choose(g.id)">
@@ -66,10 +68,10 @@ async function updateModel(action: "run" | "save" | "load" | "reset") {
         <p>模型按患者档案、患侧和手势分别保存。</p>
         <div class="model-buttons">
           <button class="btn" :disabled="disabled || !calibration.stats" @click="updateModel('save')">
-            <Save :size="15" />保存模型
+            保存模型
           </button>
           <button class="btn" :disabled="disabled || !calibration.saved" @click="updateModel('load')">
-            <FolderOpen :size="15" />载入模型
+            载入模型
           </button>
         </div>
       </section>
@@ -100,7 +102,7 @@ async function updateModel(action: "run" | "save" | "load" | "reset") {
 }
 .setup-pane { gap: 16px; }
 .setup-pane .segmented button { padding-inline: 4px; white-space: nowrap; }
-.setup-pane .stage { min-height: 252px; }
+.setup-pane .hand-view { flex: 1; min-height: 292px; }
 .launch {
   margin-top: auto;
   flex: none;

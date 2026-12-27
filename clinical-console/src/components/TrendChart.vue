@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { config, trend } from "../services/consoleStore";
+import { config, trend, percent as confidencePercent } from "../services/consoleStore";
 
 export interface ChartPoint {
   label: string;
@@ -15,11 +15,16 @@ export interface ChartPoint {
 }
 const props = defineProps<{ points?: ChartPoint[] }>();
 const historyPoints = computed(() => props.points ?? []);
-// Leave unobserved ticks blank instead of drawing a continuous confidence trace.
+const timeTicks = [-15, -10, -5, 0].map(seconds => ({
+  seconds,
+  x: (15 + seconds) / 15 * 100 + "%",
+  anchor: seconds === -15 ? "start" : seconds === 0 ? "end" : "middle",
+}));
+// Right-align the latest tick in the 15 s window and leave missing samples blank.
 const livePath = computed(() => trend.value.map((v, i, values) => {
   if (v === null) return "";
   const command = values[i - 1] == null ? "M" : "L";
-  return command + (150 - values.length + i) * 3 + "," + (72 - 68 * v);
+  return command + (150 - values.length + i + 1) + "," + (100 - 100 * v);
 }).join(" "));
 const container = ref<HTMLDivElement>();
 const width = ref(760);
@@ -80,13 +85,26 @@ watch(container, (el, _, onCleanup) => {
 
 <template>
   <div v-if="!props.points" class="live-chart tabular">
-    <div class="row-between"><b>意图置信度 · 15 s</b><small>┄ 阈值 {{ config?.tau_mi }}</small></div>
-    <svg viewBox="0 0 450 76" preserveAspectRatio="none" role="img" aria-label="最近 15 秒运动想象置信度">
-      <path v-for="x in 11" :key="x" :d="'M' + (x - 1) * 45 + ' 4v68'" stroke="var(--surface-hover)" />
-      <path v-for="y in [4, 38, 72]" :key="y" :d="'M0 ' + y + 'h450'" stroke="var(--line)" />
-      <path v-if="config" :d="'M0 ' + (72 - 68 * config.tau_mi) + 'h450'" stroke="var(--amber)" stroke-dasharray="5 4" />
-      <path :d="livePath" fill="none" stroke="var(--success)" stroke-width="2" vector-effect="non-scaling-stroke" />
-    </svg>
+    <div class="row-between">
+      <h2>置信度趋势</h2>
+      <small v-if="config" class="threshold">阈值 {{ confidencePercent(config.tau_mi) }} · 连续 {{ config.dwell }} 窗</small>
+    </div>
+    <div class="plot">
+      <svg role="img" aria-label="最近 15 秒运动想象置信度">
+        <g v-for="tick in timeTicks" :key="tick.seconds">
+          <line :x1="tick.x" :x2="tick.x" y2="100%" stroke="var(--line)" />
+          <text :x="tick.x" y="100%" dy="19" :text-anchor="tick.anchor">{{ tick.seconds }} s</text>
+        </g>
+        <g v-for="y in [0, 50, 100]" :key="y + '%'">
+          <line :y1="y + '%'" :y2="y + '%'" x2="100%" stroke="var(--line)" />
+          <text x="-8" :y="y + '%'" dy="4" text-anchor="end">{{ 100 - y }}%</text>
+        </g>
+        <svg viewBox="0 0 150 100" preserveAspectRatio="none">
+          <path v-if="config" :d="'M0 ' + (100 - 100 * config.tau_mi) + 'h150'" stroke="var(--amber)" stroke-dasharray="5 4" />
+          <path :d="livePath" fill="none" stroke="var(--success)" stroke-width="2" />
+        </svg>
+      </svg>
+    </div>
   </div>
   <div v-else ref="container" class="chart trend-chart tabular" @keydown.esc="clear">
     <svg role="group" aria-label="试次完成度与刺激触发率趋势" :height="height" :viewBox="`0 0 ${width} ${height}`">
@@ -127,11 +145,16 @@ watch(container, (el, _, onCleanup) => {
 
 <style scoped>
 .live-chart {
-  flex: 1; min-width: 0; height: 95%; display: flex; flex-direction: column; gap: 6px;
-  padding-left: 16px; border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 8px;
 }
-.live-chart small { color: var(--muted); }
-.live-chart svg { height: 0; flex: 1; }
+.threshold { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.threshold::before { content: ""; width: 20px; border-top: 1px dashed var(--amber); }
+.plot { flex: 1; min-height: 0; padding: 8px 1px 24px 44px; }
+.plot svg { height: 100%; }
+.plot path { vector-effect: non-scaling-stroke; }
 .chart { position: relative; min-width: 0; margin: 8px var(--gutter) 16px; }
 svg { display: block; width: 100%; overflow: visible; }
 text { fill: var(--muted); font-size: var(--fs-meta); }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, onUnmounted } from "vue";
-import { Activity, Pause, Play, Square, History, PanelsTopLeft, SlidersHorizontal, Settings, X } from "lucide-vue-next";
+import { Activity, Pause, Play, Square, History, PanelsTopLeft, SlidersHorizontal, Settings } from "lucide-vue-next";
 import {
   connect, disconnect, online, live, control, error, config, busy, phaseName,
   clock, desktop, bridgeUrl, connectionError, restartBridge, canRestart, restarting, patient,
@@ -110,7 +110,7 @@ onUnmounted(() => {
         </form>
         <div v-if="error" class="connection-error row-between" role="alert">
           {{ error }}
-          <button class="icon-action" aria-label="关闭提示" @click="error = ''"><X :size="16" /></button>
+          <button class="text-action" aria-label="关闭提示" @click="error = ''">关闭</button>
         </div>
         <template v-if="config && live">
           <SessionControlView v-if="activeTab === 'control'" />

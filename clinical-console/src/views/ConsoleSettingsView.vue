@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { FolderOpen, RotateCw } from "lucide-vue-next";
 import {
   config, online, desktop, bridgeUrl, bridgePid, restartBridge, canRestart, openRecordingsDir,
 } from "../services/consoleStore";
@@ -23,7 +22,7 @@ const rows = computed(() => {
       <span class="status-text" :class="{ ok: online }" role="status">
         <i class="dot" :class="{ ok: online }" />{{ online ? "信号桥已连接" : "信号桥离线" }}
       </span>
-      <button class="btn" v-if="desktop" @click="openRecordingsDir"><FolderOpen :size="15" />打开记录目录</button>
+      <button class="btn" v-if="desktop" @click="openRecordingsDir">打开记录目录</button>
     </div>
   </header>
   <div class="preferences">
@@ -35,7 +34,7 @@ const rows = computed(() => {
           <output>{{ bridgeUrl || "等待分配端口" }} <template v-if="bridgePid"> · PID {{ bridgePid }}</template></output>
           <button v-if="desktop" class="btn" @click="restartBridge"
             :disabled="!online || !canRestart">
-            <RotateCw :size="15" />重启信号桥
+            重启信号桥
           </button>
         </div>
         <div class="setting">

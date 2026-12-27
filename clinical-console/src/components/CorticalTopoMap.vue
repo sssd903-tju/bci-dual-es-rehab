@@ -6,9 +6,12 @@ const coords = [[120, 51], [120, 84], [65, 119], [120, 119], [175, 119], [77, 15
 </script>
 
 <template>
-  <section class="panel scalp">
-    <div class="row between"><h2>感觉运动区</h2><span class="badge teal">对侧 {{target}}</span></div>
-    <svg viewBox="0 0 240 236">
+  <section class="scalp">
+    <div class="section-header">
+      <h2>感觉运动区</h2>
+      <small>对侧 {{ target }}</small>
+    </div>
+    <svg viewBox="0 0 240 236" role="img" :aria-label="'μ 节律 ERD 地形图，对侧导联 ' + target">
       <defs>
         <radialGradient id="erd">
           <stop stop-color="#0f766e"/>
@@ -28,9 +31,23 @@ const coords = [[120, 51], [120, 84], [65, 119], [120, 119], [175, 119], [77, 15
         </text>
       </g>
     </svg>
-    <div class="row between">
+    <div class="row-between">
       <small>μ 节律 ERD</small>
-      <b>{{live!.mi.valid?live!.eeg.topo[target==='C3'?2:4]+' dB':'等待想象窗'}}</b>
+      <b v-if="live!.mi.valid">{{ live!.eeg.topo[target === 'C3' ? 2 : 4] }} dB</b>
+      <small v-else>等待想象窗</small>
     </div>
   </section>
 </template>
+
+<style scoped>
+.scalp {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 4px 12px;
+  border-bottom: 1px solid var(--line);
+}
+svg { flex: 1; width: 100%; height: 0; }
+text { font-size: var(--fs-meta); }
+small { color: var(--muted); }
+</style>

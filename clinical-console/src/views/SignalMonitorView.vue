@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
-import { Play, Snowflake } from "lucide-vue-next";
 import EegScope, { motorCore } from "../components/EegScope.vue";
 import CorticalTopoMap from "../components/CorticalTopoMap.vue";
 import { config, live, online, patientId, samples } from "../services/consoleStore";
@@ -43,7 +42,6 @@ const channels = computed(() => config.value!.channels.map((name, i) => {
         <i class="dot" :class="quality.tone"></i>{{ quality.text }}
       </span>
       <button class="btn" :disabled="!online || !samples.length" :aria-pressed="!!frozen" @click="toggleFreeze">
-        <Play v-if="frozen" :size="14" /><Snowflake v-else :size="14" />
         {{ frozen ? "恢复波形" : "冻结波形" }}
       </button>
     </div>

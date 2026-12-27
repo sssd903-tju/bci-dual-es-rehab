@@ -1,14 +1,20 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { Box, RotateCcw, Move3d } from 'lucide-vue-next';
 import { Scene, PerspectiveCamera, WebGLRenderer, HemisphereLight, DirectionalLight, Mesh, MeshStandardMaterial, Group, Color, SkinnedMesh } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { rig } from '../services/handPoses';
-import { affectedSide, gestureId, gesture, preview, live, phaseName, online } from '../services/consoleStore';
+import { affectedSide, gesture, gestures, preview, live, phaseName, online } from '../services/consoleStore';
+import type { Plan } from '../types/protocol';
+
+const props = defineProps<{ session?: Plan }>();
+const target = computed(() => props.session
+  ? gestures.value.find(g => g.id === props.session!.gesture_id)
+  : gesture.value);
 const host = ref<HTMLDivElement>(), modelError = ref(false), contextLost = ref(false);
 const failed = computed(() => modelError.value || contextLost.value);
-const side = computed(() => affectedSide.value ?? 'right');
+const side = computed(() => props.session?.affected_side ?? affectedSide.value ?? 'right');
+const handName = computed(() => side.value === 'right' ? '右手' : '左手');
 const active = computed(() => online.value && live.value?.safety.active);
 const stageLabel = computed(() => {
   const s = live.value;
@@ -130,7 +136,7 @@ onMounted(() => {
     if (failed.value) return;
     const dt = Math.max(0, Math.min(.1, (now - last) / 1000));
     last = now;
-    solve?.(gestureId.value, amount.value, dt);
+    if (target.value) solve?.(target.value.id, amount.value, dt);
     skin.color.lerp(active.value ? stim : normal, .12);
     orbit.update();
     renderer.render(scene, camera);
@@ -154,21 +160,48 @@ onUnmounted(() => dispose());
 </script>
 
 <template>
-  <div class="stage">
-    <div ref="host" class="render"></div>
-    <div class="fallback" v-if="failed" role="status"><Box/><b>{{gesture?.name}}</b>3D 预览不可用，请检查 WebGL 2 或模型文件</div>
-    <div class="stage-label">
-      <span class="badge" :class="{teal:active}">
-        {{side==='right'?'右手':'左手'}}
-        ·
-        {{stageLabel}}
-      </span>
+  <div class="hand-view">
+    <div class="section-header">
+      <div class="row"><slot :target="target" :hand-name="handName" /></div>
+      <div class="hand-actions" v-if="!failed">
+        <button type="button" class="text-action" v-if="!live?.running" @click="preview = !preview">
+          {{ preview ? '还原静息' : '预览动作' }}
+        </button>
+        <button type="button" class="text-action" @click="reset()">重置视角</button>
+      </div>
     </div>
-    <div class="stage-actions" v-if="!failed">
-      <button v-if="!live?.running" @click="preview=!preview">{{preview?'还原静息':'预览动作'}}</button>
-      <button aria-label="重置视角" title="重置视角" @click="reset()"><RotateCcw/></button>
+    <div class="stage">
+      <div ref="host" class="render" role="img" :aria-label="handName + ' · ' + target?.name + ' · ' + stageLabel"></div>
+      <div class="fallback" v-if="failed" role="status">
+        <strong>{{ handName }} · {{ target?.name }} · {{ stageLabel }}</strong>
+        3D 预览不可用，请检查 WebGL 2 或模型文件
+      </div>
     </div>
-    <div class="target"><strong>CH{{gesture?.channel}}</strong> {{gesture?.muscle}}</div>
-    <small class="orbit" v-if="!failed"><Move3d/> 拖动旋转 · 滚轮缩放</small>
   </div>
 </template>
+
+<style scoped>
+.hand-view { display: flex; flex-direction: column; gap: 12px; min-height: 230px; }
+.section-header { min-height: 28px; }
+.hand-actions { display: flex; gap: 4px; }
+.stage {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  background: #F8FAFC;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.render, .fallback { position: absolute; inset: 0; }
+.render :deep(canvas) { display: block; cursor: grab; }
+.render :deep(canvas:active) { cursor: grabbing; }
+.fallback {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  padding: 12px;
+  background: #F8FAFC;
+  color: var(--muted);
+}
+</style>
