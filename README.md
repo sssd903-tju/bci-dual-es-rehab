@@ -4,6 +4,26 @@
 
 **仅用于软件仿真与台架协议开发。** 启动器固定使用合成脑电、虚构档案和模拟刺激应答。界面中的电流、肌群映射、校准分数和策略提示只用于复现软件行为。没有人体试验、硬件安全或临床有效性验证。禁止用于人体刺激、真实患者档案或临床决策。服务无鉴权，本地记录为明文，只监听回环地址。
 
+## 界面预览
+
+### 五种卒中康复 3D 目标手势（支持左右患侧切换）
+
+![五种卒中康复 3D 手势总览](docs/screenshots/ui_gestures_gallery.png)
+
+### 在线训练 · 方案配置（手势预览、处方与 FES 双相波形设定）
+
+![在线训练方案配置界面](docs/screenshots/ui_setup_console.png)
+
+### 在线训练 · 实时监护（EEG0 → MI-FES → EEG1 闭环遥测与事件日志）
+
+![在线训练实时监护界面](docs/screenshots/ui_live_monitor.png)
+
+### 信号监测 · 8 导联脑电波形、感觉运动区地形图与阻抗状态
+
+![信号监测界面](docs/screenshots/ui_signal_monitor.png)
+
+> 系统总体双层闭环架构图与团队协作路线见 [系统总体架构图](docs/figures/fig1_system_architecture.png)、[单模式微闭环与三轨时间轴](docs/figures/fig2_dual_mode_closed_loop.png) 及 [技术路线与协作指南](docs/TECHNICAL_ROADMAP_AND_COLLABORATION.md)。
+
 ## 在 macOS 上运行
 
 1. 双击 [启动临床控制台.command](启动临床控制台.command)。启动器优先打开本仓库内的 `脑机双模电刺激.app`。没有构建产物时，启动器运行 `npm run tauri dev`，首次编译可能需要几分钟。桌面窗口自动连接信号桥，无需另开浏览器或启动后端。
