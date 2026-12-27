@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { RefreshCw } from "lucide-vue-next";
 import TrendChart, { type ChartPoint } from "../components/TrendChart.vue";
-import { historyRows, history, showReport, gestures, online, live, patientId } from "../services/consoleStore";
+import { historyRows, history, showReport, gestures, online, locked, patientId } from "../services/consoleStore";
 import type { Arm, GestureId, HistoryRow } from "../types/protocol";
 
 onMounted(history);
@@ -126,7 +126,7 @@ const chartPoints = computed<ChartPoint[]>(() => {
             </span>
           </td>
           <td>
-            <button class="btn" :disabled="!row.ready || live?.running || !online" @click="showReport(row.session_id)">查看报告</button>
+            <button class="btn" :disabled="!row.ready || locked" @click="showReport(row.session_id)">查看报告</button>
           </td>
         </tr>
       </tbody>

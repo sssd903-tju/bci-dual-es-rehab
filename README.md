@@ -26,6 +26,8 @@
 CARGO_NET_OFFLINE=true /opt/homebrew/bin/npm --prefix clinical-console run tauri build -- --bundles app -- --offline
 ```
 
+侧栏和启动页只显示名称与副标题。macOS 发行包使用系统默认图标。当前 Tauri 版本在编译时要求读取 RGBA PNG，`build.rs` 在 Cargo 的 `OUT_DIR` 生成一个透明像素供编译宏读取，创建窗口前清除该设置。无需维护图标文件。
+
 如需单独调试后端，双击 [启动信号解码桥.command](启动信号解码桥.command)。已有前端构建时可直接访问 <http://127.0.0.1:8780>。开发时也可以另开终端运行 `/opt/homebrew/bin/npm --prefix clinical-console run dev` 并访问 <http://127.0.0.1:5173>。关闭浏览器不会终止独立信号桥，结束调试时在其终端按 Control-C。
 
 ## 采集与判决
@@ -71,6 +73,8 @@ def review(report_path: str):
 
 POST 请求使用 JSON 对象。无参数时传 `{}`。前后端字段见 [Python 类型](eeg-bridge/eeg_bridge/types.py) 和 [TypeScript 类型](clinical-console/src/types/protocol.ts)。
 
+同一信号桥进程内，REST 和 SSE 返回的状态快照共用递增的 `snapshot_seq`。控制台忽略晚到的旧快照，重新连接时从新的初始快照开始。即使暂停期间采样序号不变，也能区分暂停、继续和急停应答。
+
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
 | GET | /api/bootstrap、/api/state、/api/stream | 初始配置与档案、单次快照、约 10 Hz SSE |
@@ -85,9 +89,12 @@ POST 请求使用 JSON 对象。无参数时传 `{}`。前后端字段见 [Pytho
 
 ```sh
 PYTHONPATH=eeg-bridge /Library/Frameworks/Python.framework/Versions/3.11/bin/python3 -m unittest discover -s eeg-bridge/tests -v
+ruff check eeg-bridge
 /opt/homebrew/bin/npm --prefix clinical-console run build
+/opt/homebrew/bin/node --test clinical-console/tests/*.test.mjs
 PATH="/opt/homebrew/bin:$PATH" cargo check --offline --manifest-path clinical-console/src-tauri/Cargo.toml
-PATH="/opt/homebrew/bin:$PATH" cargo test --offline --manifest-path clinical-console/src-tauri/Cargo.toml --lib
+PATH="/opt/homebrew/bin:$PATH" cargo test --offline --manifest-path clinical-console/src-tauri/Cargo.toml
+PATH="/opt/homebrew/bin:$PATH" cargo clippy --offline --manifest-path clinical-console/src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
 
-Python 测试使用临时目录、内存串口和内存 HTTP/SSE 请求。Rust 测试使用短时子进程检查启动、重启、超时与退出。生产构建复制左右手 GLB 及[手部模型 MIT 许可](clinical-console/public/models/LICENSE-MIT-hand-models.txt)。WebGL 2 不可用时保留文字动作提示。
+Python 测试使用临时目录、内存串口和内存 HTTP/SSE 请求。前端测试使用可直接加载 TypeScript 的 Node.js，模拟浏览器与桌面连接，读取两侧真实 GLB 文件检查关节姿势。Rust 测试检查窗口权限，并用短时子进程检查启动、重启、超时与退出。生产构建复制左右手 GLB 及[手部模型 MIT 许可](clinical-console/public/models/LICENSE-MIT-hand-models.txt)。WebGL 2 不可用时保留文字动作提示。

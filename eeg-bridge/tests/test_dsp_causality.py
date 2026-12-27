@@ -70,6 +70,15 @@ class TestDSP(unittest.TestCase):
         p.bad[5] = True
         self.assertFalse(good_window(CausalDSP().process(p)))
 
+    def test_incomplete_mask_cannot_poison_persistent_filters(self):
+        dsp = CausalDSP()
+        bad = self.part(0, 110)
+        bad.pulses = bad.pulses[:100]
+        with self.assertRaises(ValueError):
+            dsp.process(bad)
+        clean = dsp.process(self.p).clean
+        np.testing.assert_array_equal(clean, CausalDSP().process(self.p).clean)
+
 
 class TestPackets(unittest.TestCase):
     def frame(self, start=0):
@@ -108,3 +117,17 @@ class TestPackets(unittest.TestCase):
             a.feed(raw)
             with self.assertRaises(EEGPacketError):
                 a.recv()
+
+    def test_ring_accepts_unsigned_clock_and_rejects_broadcasting(self):
+        source = UltraMicroEEG()
+        source.feed(self.frame(2**63) + self.frame(2**63 + 3))
+        ring = RingBuffer(4)
+        ring.append(source.recv())
+        packet = source.recv()
+        original = packet.data
+        packet.data = original[:, :1]
+        with self.assertRaises(ValueError):
+            ring.append(packet)
+        packet.data = original
+        ring.append(packet)
+        np.testing.assert_array_equal(ring.last(4)[:, 0], [16, 0, 8, 16])

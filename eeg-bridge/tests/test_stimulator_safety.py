@@ -49,6 +49,9 @@ class TestStim(unittest.TestCase):
         for kind, data in [(2, b"a"), (5, b"a"), (6, b"a" * 257), (7, b"")]:
             with self.assertRaises(ProtocolError):
                 encode_frame(kind, 1, data)
+        for seq in (True, -1, 65536, 1.5):
+            with self.assertRaises(ProtocolError):
+                encode_frame(Message.ACK, seq)
 
     def test_bounds_and_step(self):
         with self.assertRaises(RuntimeError):
@@ -100,6 +103,14 @@ class TestStim(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.s.submit(self.c)
 
+    def test_step_boundary_uses_exact_wire_units(self):
+        self.s.heartbeat()
+        self.s.submit(FESCommand(current_ma=0.238))
+        with self.assertRaises(ValueError):
+            self.s.submit(FESCommand(current_ma=5.239))
+        self.s.submit(FESCommand(current_ma=5.238))
+        self.assertEqual(self.s.last.current_ua, 5238)
+
     def test_bad_ack_estop_and_failed_clear(self):
         for resp in (encode_frame(5, 7), encode_frame(6, 1, b"fault"), b""):
             requests = []
@@ -129,7 +140,27 @@ class TestStim(unittest.TestCase):
         s.heartbeat()
         self.assertEqual(decode_frame(port.sent)[0], 1)
         s.close()
+        s.close()
         self.assertTrue(port.closed)
+
+    def test_unlatched_clear_does_not_stop_active_train(self):
+        self.s.heartbeat()
+        self.s.submit(self.c)
+        with self.assertRaises(RuntimeError):
+            self.s.clear_estop("tester")
+        self.assertTrue(self.s.status().active)
+
+    def test_failed_emergency_ack_preserves_original_error(self):
+        def broken(frame):
+            if decode_frame(frame)[0] == Message.ESTOP:
+                raise TimeoutError("emergency timeout")
+            raise ProtocolError("mismatched ACK")
+
+        self.d.exchange = broken
+        with self.assertRaisesRegex(ProtocolError, "mismatched ACK"):
+            self.s.heartbeat()
+        self.assertTrue(self.s.latched)
+        self.assertIn("emergency timeout", self.s.fault)
 
     def test_sequence_wrap_and_fault_on_train(self):
         self.s.seq = 65535

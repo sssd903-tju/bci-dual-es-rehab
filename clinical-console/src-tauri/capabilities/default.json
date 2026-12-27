@@ -3,5 +3,5 @@
   "identifier": "main-window",
   "description": "Local clinical console",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["allow-local-bridge"]
 }

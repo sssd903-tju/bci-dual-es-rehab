@@ -5,23 +5,25 @@ import Hand3DStage from '../components/Hand3DStage.vue';
 import StimWaveformScope from '../components/StimWaveformScope.vue';
 import TrendChart from '../components/TrendChart.vue';
 import TrialTimingBar from '../components/TrialTimingBar.vue';
-import { config, live, gestureId, gestures, patientId, calibration, percent, clock, phaseName, plan, fes, choose, control, locked, showReport, charge } from '../services/consoleStore';
+import { config, live, online, gestureId, gestures, patient, calibration, percent, sampleTime, phaseName, plan, fes, choose, control, locked, showReport, validTiming, canStart } from '../services/consoleStore';
 const s = computed(() => live.value!);
-const current = computed(() => s.value.patient_id === patientId.value);
+const current = computed(() => s.value.patient_id === patient.value?.patient_id);
+const mi = computed(() => online.value && current.value ? s.value.mi : undefined);
 const phase = computed(() => current.value ? s.value.phase : 'idle');
 const step = computed(() => phase.value === 'complete' ? 3 : phase.value === 'post_resting' ? 2 : ['idle', 'pre_resting', 'aborted'].includes(phase.value) ? 0 : 1);
-const params = [
+const params = computed(() => [
   { key: 'current_ma', name: '电流', unit: 'mA', step: .1, min: .1, max: Math.min(config.value!.safety.current_ma, config.value!.safety.step_ma) },
   { key: 'width_us', name: '脉宽', unit: 'μs', step: 1, min: 1, max: config.value!.safety.width_us },
   { key: 'frequency_hz', name: '频率', unit: 'Hz', step: 1, min: 1, max: config.value!.safety.frequency_hz }
-] as const;
+] as const);
 // Durations follow the five phases in SessionEngine.TRIAL, in seconds.
 const phases = [
   { title: '静息', seconds: 1 }, { title: '提示', seconds: .8 }, { title: '想象', seconds: 2 },
   { title: '反馈', seconds: 1 }, { title: '间隔', seconds: .8 }
 ];
 const trialSeconds = phases.reduce((sum, p) => sum + p.seconds, 0);
-const duration = computed(() => Number(plan.pre_seconds) + Number(plan.post_seconds) + plan.trials * trialSeconds);
+const duration = computed(() => validTiming.value
+  ? (plan.pre_seconds + plan.post_seconds + plan.trials * trialSeconds).toFixed(1) + ' s' : '—');
 const events = computed(() => current.value ? [...s.value.events].reverse() : []);
 </script>
 
@@ -29,22 +31,21 @@ const events = computed(() => current.value ? [...s.value.events].reverse() : []
   <header class="page-heading">
     <div class="row">
       <h1 class="page-title">训练控制台</h1>
-      <span class="status-text" :class="{ ok: s.running && !s.paused, warn: s.paused }">
-        <i class="dot" :class="{ ok: s.running && !s.paused, warn: s.paused }" />
-        {{ s.paused ? '已暂停' : phaseName[phase] }}
+      <span class="status-text" :class="{ ok: online && s.running && !s.paused, warn: online && s.paused }">
+        <i class="dot" :class="{ ok: online && s.running && !s.paused, warn: online && s.paused }" />
+        {{ !online ? '信号中断' : s.paused ? '已暂停' : phaseName[phase] }}
       </span>
     </div>
     <div class="row">
       <template v-if="!s.running">
-        <button class="btn" v-if="phase === 'complete'" @click="showReport(s.session_id)">
+        <button class="btn" v-if="phase === 'complete'" :disabled="locked" @click="showReport(s.session_id)">
           <FileText :size="15" />查看 EEG1 报告
         </button>
-        <button class="btn btn-primary" form="training-plan" type="submit"
-          :disabled="locked || !patientId || s.safety.latched || charge > config!.safety.charge_uc">
+        <button class="btn btn-primary" form="training-plan" type="submit" :disabled="!canStart">
           <Play :size="15" />开始训练
         </button>
       </template>
-      <span v-else class="status-text">当前阶段剩余 {{ (s.remaining / 10).toFixed(1) }} s</span>
+      <span v-else-if="online" class="status-text">当前阶段剩余 {{ (s.remaining / 10).toFixed(1) }} s</span>
     </div>
   </header>
   <div class="training">
@@ -101,13 +102,13 @@ const events = computed(() => current.value ? [...s.value.events].reverse() : []
           <small>{{ s.running ? s.plan?.decoder : calibration.stats ? 'CSP + LDA' : 'ERD' }} · 连续 {{ config!.dwell }} 窗</small>
         </div>
         <div class="row signals">
-          <div class="dial" :style="{ '--value': percent(s.mi.confidence) }">
-            <strong>{{ percent(s.mi.confidence) }}</strong>
+          <div class="dial" :style="{ '--value': percent(mi?.confidence ?? 0) }">
+            <strong>{{ mi?.valid ? percent(mi.confidence) : '—' }}</strong>
           </div>
           <div class="measure">
             <small>对侧 ERD</small>
-            <b>{{ s.mi.valid ? s.mi.erd_db.toFixed(1) + ' dB' : '—' }}</b>
-            <small>驻留 {{ s.mi.dwell }} 窗</small>
+            <b>{{ mi?.valid ? mi.erd_db.toFixed(1) + ' dB' : '—' }}</b>
+            <small>驻留 {{ mi?.dwell ?? '—' }} 窗</small>
           </div>
           <TrendChart />
         </div>
@@ -116,13 +117,13 @@ const events = computed(() => current.value ? [...s.value.events].reverse() : []
         <div class="section-header"><h2 class="row"><ScrollText :size="17" />事件日志</h2><small>采样时钟</small></div>
         <div class="event-list" :key="events[0].sample">
           <div class="event row" v-for="(e, i) in events" :key="i">
-            <small>{{ clock(e.sample / config!.fs) }}.{{ (e.sample % config!.fs) * 10 / config!.fs }}</small>
+            <small>{{ sampleTime(e.sample, config!.fs) }}</small>
             {{ e.label }}
             <small v-if="e.trial">#{{ e.trial }}</small>
           </div>
         </div>
       </section>
-      <TrialTimingBar v-else class="panel" :phases="phases" :duration="duration.toFixed(1) + ' s'" />
+      <TrialTimingBar v-else class="panel" :phases="phases" :duration="duration" />
     </div>
   </div>
 </template>

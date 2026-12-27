@@ -32,22 +32,33 @@ class BaseAmplifier(ABC):
 
 class RingBuffer:
     def __init__(self, capacity, channels=8):
+        if capacity < 1 or channels < 1:
+            raise ValueError("empty ring buffer")
         self.data = np.empty((capacity, channels))
         self.end = None
         self.count = 0
 
+    def _indices(self, end, size):
+        # The wire clock is u64. Reduce before arange to avoid a float index
+        # when the absolute sample number exceeds the native signed range.
+        start = (end - size) % len(self.data)
+        return (start + np.arange(size)) % len(self.data)
+
     def append(self, packet: Packet):
         if self.end is not None and self.end != packet.first:
             raise ValueError("sample clock gap")
-        self.end = packet.first + len(packet.data)
+        if packet.data.shape[1:] != self.data.shape[1:] or not len(packet.data):
+            raise ValueError("invalid sample block")
+        end = packet.first + len(packet.data)
         block = packet.data[-len(self.data) :]
-        self.data[np.arange(self.end - len(block), self.end) % len(self.data)] = block
+        self.data[self._indices(end, len(block))] = block
+        self.end = end
         self.count = min(len(self.data), self.count + len(block))
 
     def last(self, n):
         if n > self.count or n <= 0:
             raise ValueError("incomplete window")
-        return self.data[np.arange(self.end - n, self.end) % len(self.data)]
+        return self.data[self._indices(self.end, n)]
 
 
 class EEGPacketError(ValueError):

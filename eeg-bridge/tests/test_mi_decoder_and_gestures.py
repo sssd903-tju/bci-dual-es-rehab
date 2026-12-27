@@ -72,3 +72,26 @@ class TestDecoder(unittest.TestCase):
         block.valid[0] = True
         block.clean[:, 0] = 0
         self.assertFalse(decoder.score(block).ready)
+
+    def test_invalid_epochs_and_model_files(self):
+        labels = [0, 1] * 4
+        for shape in [(8, 0, 8), (8, 250, 1), (7, 250, 8)]:
+            with self.assertRaises(ValueError):
+                CSPModel.cross_val(np.zeros(shape), labels)
+        with TemporaryDirectory() as d:
+            path = Path(d) / "model.npz"
+            for dtype in (complex, str):
+                np.savez(
+                    path,
+                    filters=np.zeros((8, 4), dtype=dtype),
+                    weight=np.zeros(4),
+                    bias=0.0,
+                )
+                with self.assertRaises(ValueError):
+                    CSPModel.load(path)
+            path.write_bytes(b"")
+            with self.assertRaises(ValueError):
+                CSPModel.load(path)
+            np.savez(path, filters=np.full((8, 4), 1e308), weight=np.ones(4), bias=0.0)
+            with self.assertRaises(ValueError):
+                CSPModel.load(path).predict(np.ones((1, 250, 8)))

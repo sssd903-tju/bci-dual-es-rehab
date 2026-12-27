@@ -3,7 +3,8 @@ import { onMounted, onUnmounted, watchEffect, type Ref } from 'vue';
 export function scope(canvas: Ref<HTMLCanvasElement | undefined>, paint: (c: CanvasRenderingContext2D, w: number, h: number) => void) {
   let observer: ResizeObserver;
   function draw() {
-    const el = canvas.value!, ctx = el.getContext('2d')!;
+    const el = canvas.value, ctx = el?.getContext('2d');
+    if (!el || !ctx || !el.clientWidth || !el.clientHeight) return;
     const w = el.clientWidth, h = el.clientHeight, d = devicePixelRatio;
     if (el.width !== Math.round(w * d) || el.height !== Math.round(h * d)) {
       el.width = Math.round(w * d);

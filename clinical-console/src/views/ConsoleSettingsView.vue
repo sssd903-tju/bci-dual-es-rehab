@@ -2,8 +2,7 @@
 import { computed } from "vue";
 import { FolderOpen, RotateCw } from "lucide-vue-next";
 import {
-  config, online, desktop, bridgeUrl, bridgePid, restartBridge, restarting,
-  openRecordingsDir, live, busy,
+  config, online, desktop, bridgeUrl, bridgePid, restartBridge, canRestart, openRecordingsDir,
 } from "../services/consoleStore";
 
 const rows = computed(() => {
@@ -35,7 +34,7 @@ const rows = computed(() => {
           <span class="label">{{ desktop ? "桌面信号桥" : "独立信号桥" }}</span>
           <output>{{ bridgeUrl || "等待分配端口" }} <template v-if="bridgePid"> · PID {{ bridgePid }}</template></output>
           <button v-if="desktop" class="btn" @click="restartBridge"
-            :disabled="busy || restarting || !online || live?.running || live?.safety.latched">
+            :disabled="!online || !canRestart">
             <RotateCw :size="15" />重启信号桥
           </button>
         </div>

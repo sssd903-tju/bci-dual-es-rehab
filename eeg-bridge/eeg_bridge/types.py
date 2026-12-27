@@ -42,8 +42,12 @@ class FESCommand:
     ramp_down_ms: int = 200
 
     @property
+    def current_ua(self) -> int:
+        return round(self.current_ma * 1000)
+
+    @property
     def charge_uc(self) -> float:
-        return self.current_ma * self.width_us / 1000
+        return self.current_ua * self.width_us / 1_000_000
 
 
 @dataclass(frozen=True)

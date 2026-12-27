@@ -55,6 +55,12 @@ def _check(kind, length):
 
 
 def encode_frame(kind, seq, payload=b""):
+    if (
+        type(kind) not in (int, Message)
+        or type(seq) is not int
+        or not 0 <= seq <= 0xFFFF
+    ):
+        raise ProtocolError("invalid type or sequence")
     _check(kind, len(payload))
     data = HEADER.pack(b"\xaa\x55", 1, kind, seq, len(payload)) + payload
     return data + crc16(data).to_bytes(2, "big")
@@ -83,7 +89,7 @@ def pack_train(c: FESCommand):
         1,
         c.channel,
         5,
-        round(1000 * c.current_ma),
+        c.current_ua,
         c.width_us,
         c.frequency_hz,
         c.duration_ms,
@@ -166,7 +172,10 @@ class SafetyInterlock:
             self.latched = True
             self.fault = str(exc) or "通信失败"
             if kind != Message.ESTOP:
-                self._send(Message.ESTOP)
+                try:
+                    self._send(Message.ESTOP)
+                except Exception as stop_error:
+                    self.fault += f" · 急停应答失败 {stop_error}"
             raise
 
     def _expire(self):
@@ -229,6 +238,8 @@ class SafetyInterlock:
 
     def clear_estop(self, operator_id):
         with self.lock:
+            if not self.latched:
+                raise RuntimeError("急停未锁存")
             if not isinstance(operator_id, str) or not operator_id.strip():
                 raise ValueError("请输入操作员编号")
             self.stop()
@@ -237,6 +248,8 @@ class SafetyInterlock:
 
     def close(self):
         with self.lock:
+            if self.closed.is_set():
+                return
             try:
                 self.stop()
             finally:

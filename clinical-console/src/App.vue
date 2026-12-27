@@ -1,15 +1,14 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from "vue";
+import { ref, watch, onMounted, onUnmounted } from "vue";
 import { Activity, Pause, Play, Square, History, PanelsTopLeft, SlidersHorizontal, Settings, X } from "lucide-vue-next";
 import {
   connect, disconnect, online, live, control, error, config, busy, phaseName,
-  clock, desktop, bridgeUrl, connectionError, restartBridge, restarting, patient,
+  clock, desktop, bridgeUrl, connectionError, restartBridge, canRestart, restarting, patient,
 } from "./services/consoleStore";
 import StartupSplash from "./components/StartupSplash.vue";
 import PatientArchive from "./components/PatientArchive.vue";
 import LiveLinkPanel from "./components/LiveLinkPanel.vue";
 import Eeg1ReportDialog from "./components/Eeg1ReportDialog.vue";
-import brandLogo from "./assets/brain-pulse.svg";
 import SessionControlView from "./views/SessionControlView.vue";
 import SignalMonitorView from "./views/SignalMonitorView.vue";
 import CalibrationView from "./views/CalibrationView.vue";
@@ -20,6 +19,7 @@ type TabId = "control" | "signals" | "calibration" | "history" | "settings";
 const splash = ref(!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 const activeTab = ref<TabId>("control");
 const operator = ref("");
+watch(() => live.value?.safety.latched, () => { operator.value = ""; });
 const mainTabs = [
   { id: "control", label: "训练控制台", icon: PanelsTopLeft },
   { id: "signals", label: "信号监测", icon: Activity },
@@ -55,14 +55,10 @@ onUnmounted(() => {
   <StartupSplash v-if="splash" @done="splash = false" />
   <div class="app-shell" :inert="!!splash">
     <aside class="sidebar">
-      <!-- Brand -->
-      <div class="brand">
-        <img :src="brandLogo" alt="" class="brand-logo" />
-        <div>
-          <div class="brand-title">脑机双模电刺激</div>
-          <small>中西医融合卒中康复工作台</small>
-        </div>
-      </div>
+      <header class="brand">
+        <div class="brand-title">脑机双模电刺激</div>
+        <small>中西医融合卒中康复工作台</small>
+      </header>
 
       <!-- Primary Navigation -->
       <nav class="nav-section" aria-label="工作台导航">
@@ -103,10 +99,10 @@ onUnmounted(() => {
             正在连接本机信号桥…
             <template v-if="desktop && !bridgeUrl">若 macOS 询问是否允许访问「下载」文件夹，工作台需要此权限才能读取项目和保存记录。</template>
           </span>
-          <button v-if="desktop && connectionError" class="btn" :disabled="busy || restarting" @click="restartBridge">重启信号桥</button>
+          <button v-if="desktop && connectionError" class="btn" :disabled="!canRestart" @click="restartBridge">重启信号桥</button>
         </div>
         <form v-if="live?.safety.latched" class="connection-error row compact-toolbar"
-          @submit.prevent="control('clear-estop', operator.trim()); operator = ''">
+          @submit.prevent="control('clear-estop', operator.trim())">
           <strong>急停已锁存 · 输出已停用</strong>
           <span>{{ live.safety.fault }}</span>
           <input class="input" required v-model="operator" aria-label="操作员编号" placeholder="操作员编号" />
@@ -146,7 +142,6 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.brand small { color: var(--muted); white-space: nowrap; }
 .bridge-notice { padding: 8px var(--gutter); color: var(--amber); background: var(--amber-soft); overflow-wrap: anywhere; }
 .connection-error .input { width: 144px; margin-left: auto; }
 .session-phase > span:first-of-type { max-width: 12em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

@@ -76,7 +76,7 @@ async function save(archived = false) {
     </div>
     <p v-if="live?.running" class="protocol-note" role="status">训练中，档案已锁定</p>
     <Transition name="profile">
-      <form v-if="draft" class="sidebar-create-box profile-edit" @submit.prevent="save()">
+      <form v-if="draft" class="sidebar-create-box profile-edit" @submit.prevent="save($event.submitter?.getAttribute('value') === 'archive')">
         <label>姓名<input v-model="draft.name" class="input" required maxlength="24" placeholder="仅用虚构姓名" /></label>
         <label>患侧<select v-model="draft.affected_side" class="select"><option value="left">左侧</option><option value="right">右侧</option></select></label>
         <label>FMA-UE (0–66)<input v-model.number="draft.fma_ue" type="number" min="0" max="66" required class="input" /></label>
@@ -91,8 +91,8 @@ async function save(archived = false) {
         <div class="row">
           <button class="btn" type="submit" :disabled="locked || !draft.name.trim()">{{ draft.archived ? '恢复' : '保存' }}</button>
           <button class="btn" type="button" @click="closeEditor">取消</button>
-          <button v-if="draft.patient_id && !draft.archived" class="btn" type="button"
-            :disabled="locked || activePatients.length <= 1" @click="save(true)">归档</button>
+          <button v-if="draft.patient_id && !draft.archived" class="btn" type="submit" value="archive"
+            :disabled="locked || !draft.name.trim() || activePatients.length <= 1">归档</button>
         </div>
       </form>
     </Transition>

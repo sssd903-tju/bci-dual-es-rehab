@@ -4,7 +4,7 @@ import { Save, FolderOpen, Play } from "lucide-vue-next";
 import CalibrationMetrics from "../components/CalibrationMetrics.vue";
 import DeleteButton from "../components/DeleteButton.vue";
 import Hand3DStage from "../components/Hand3DStage.vue";
-import { gestureId, gestures, gesture, choose, locked, patient, calibrate, calibration } from "../services/consoleStore";
+import { gestureId, gestures, gesture, choose, locked, patient, affectedSide, calibrate, calibration } from "../services/consoleStore";
 
 const pending = ref(false);
 const disabled = computed(() => locked.value || pending.value || !patient.value || patient.value.archived);
@@ -29,7 +29,7 @@ async function updateModel(action: "run" | "save" | "load" | "reset") {
     <section class="setup-pane" aria-labelledby="setup-title">
       <div class="section-header">
         <h2 id="setup-title">选择校准手势</h2>
-        <span class="status-text" v-if="patient">患侧 · {{ patient.affected_side === "left" ? "左手" : "右手" }}</span>
+        <span class="status-text" v-if="affectedSide">患侧 · {{ affectedSide === "left" ? "左手" : "右手" }}</span>
       </div>
       <Hand3DStage />
       <div class="segmented" role="group" aria-label="校准手势">

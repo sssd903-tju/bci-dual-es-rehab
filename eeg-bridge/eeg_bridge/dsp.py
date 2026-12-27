@@ -52,6 +52,15 @@ class CausalDSP:
         return y
 
     def process(self, p: Packet):
+        # A short pulse mask would leave the tail unblanked and could feed NaN
+        # into the persistent filters. Check the whole layout before any update.
+        if (
+            p.data.shape[1:] != self.previous.shape
+            or not len(p.data)
+            or p.pulses.shape != (len(p.data),)
+            or p.bad.shape != self.previous.shape
+        ):
+            raise ValueError("invalid sample or mask shape")
         x = p.data.astype(float, copy=True)
         valid = np.isfinite(x).all(1) & (np.abs(x) < 150).all(1)
         if p.bad.any():

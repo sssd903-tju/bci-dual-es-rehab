@@ -1,7 +1,7 @@
 # Clean-Slate Specification: MI-FES (运动想象 → 肌肉电刺激 → 提取 EEG1) System with 3D Rigged Hand & Clinical Console
 
 **Project**: 中西医融合的脑机驱动双模式电刺激卒中康复系统 — 主动治疗主干与模块 I（`EEG0 → 运动想象 → 肌肉电刺激 → 提取 EEG1`）
-**Architecture Reference**: Modeled directly on the `知行康伴` (`eeg-bridge/` + `clinical-console/`) two-tier clinical workstation architecture and light medical design system, aligned with our finalized three-arm framework (`docs/TECHNICAL_ROADMAP_AND_COLLABORATION.md`) and hardware protocol (`docs/HARDWARE_INTERFACE_CONTRACT.md`).
+**Architecture Reference**: The two-tier workstation (`eeg-bridge/` and `clinical-console/`) follows the three-arm framework (`docs/TECHNICAL_ROADMAP_AND_COLLABORATION.md`) and hardware protocol (`docs/HARDWARE_INTERFACE_CONTRACT.md`).
 
 ---
 
@@ -62,9 +62,9 @@
     └── src/
         ├── main.ts
         ├── env.d.ts
-        ├── App.vue                       # 知行康伴-style 2-column shell: Brand + 5 nav tabs (训练控制台/信号监测/个体校准/训练记录/系统设置) + Patient Archive + live session bar
+        ├── App.vue                       # Two-column shell with a text header + 5 nav tabs (训练控制台/信号监测/个体校准/训练记录/系统设置) + Patient Archive + live session bar
         ├── styles/
-        │   └── clinical.css              # Exact 知行康伴 light clinical palette (#F6F7F9/#FAFAFB/#FFFFFF/#0F4C81/#0F766E/#B45309/#B91C1C), PingFang SC, tabular-nums
+        │   └── clinical.css              # Light clinical palette (#F6F7F9/#FAFAFB/#FFFFFF/#0F4C81/#0F766E/#B45309/#B91C1C), PingFang SC, tabular-nums
         ├── types/
         │   └── protocol.ts               # All TS types matching eeg-bridge API + GestureId + EEG0/EEG1 handoff schemas
         ├── services/

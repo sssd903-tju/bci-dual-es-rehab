@@ -9,6 +9,7 @@ export default defineConfig({
     strictPort: true,
     proxy: { '/api': 'http://127.0.0.1:8780' }
   },
+  preview: { host: '127.0.0.1', port: 4173, strictPort: true },
   build: {
     rollupOptions: {
       output: {

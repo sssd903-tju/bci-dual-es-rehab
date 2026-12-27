@@ -36,9 +36,12 @@ class Limits:
     def validate(self, c: FESCommand, previous=0):
         number(c.channel, 1, 5, True)
         number(c.current_ma, 0.001, self.current_ma)
-        if round(c.current_ma * 1000) / 1000 != c.current_ma:
+        number(previous, 0, self.current_ma)
+        previous_ua = round(previous * 1000)
+        if c.current_ua / 1000 != c.current_ma or previous_ua / 1000 != previous:
             raise ValueError("电流须精确到 μA")
-        if c.current_ma > previous + self.step_ma:
+        # Compare the exact wire-unit difference to avoid rounding at the limit.
+        if (c.current_ua - previous_ua) / 1000 > self.step_ma:
             raise ValueError("超过电流上调步长")
         number(c.width_us, 1, self.width_us, True)
         number(c.frequency_hz, 1, self.frequency_hz, True)

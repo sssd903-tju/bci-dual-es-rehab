@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-local-bridge"
+description = "Read or restart the managed bridge and reveal its recordings directory."
+commands.allow = ["get_bridge_endpoint", "restart_bridge", "open_recordings_dir"]

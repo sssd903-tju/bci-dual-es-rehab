@@ -134,8 +134,15 @@ class SessionEngine:
         steps = [(Phase.PRE, pre * 10), *TRIAL * count, (Phase.POST, post * 10)]
         self.total = sum(t for _, t in steps)
         self.steps = deque(steps)
-        self.interlock.heartbeat()
         self._next()
+        self._authorize()
+
+    def _authorize(self):
+        try:
+            self.interlock.heartbeat()
+        except Exception:
+            self._record_abort("心跳应答失败")
+            raise
 
     def _mark(self, label):
         self.events.append(Marker(self.elapsed * 25, label, self.trial))
@@ -154,7 +161,11 @@ class SessionEngine:
                 self.trials,
             )
             self._mark(LABELS[Phase.COMPLETE])
-            self._save("complete", report)
+            try:
+                self._save("complete", report)
+            except Exception:
+                self.events.pop()
+                raise
             self.phase = Phase.COMPLETE
             return
         self.phase, self.duration = self.steps.popleft()
@@ -203,6 +214,7 @@ class SessionEngine:
             )
         elif self.phase in (Phase.ITI, Phase.POST):
             self.mi = IntentResult()
+            self.topo = [0.0] * 8
 
     def _save(self, status, report=None):
         np.savez_compressed(
@@ -212,50 +224,78 @@ class SessionEngine:
             channels=self.cfg.channels,
             fs=self.cfg.fs,
         )
+        handoff_path = self.directory / "eeg1_handoff.json"
         if report:
-            save_json(self.directory / "eeg1_handoff.json", asdict(report))
-        save_json(
-            self.directory / "session.json",
-            self.plan
-            | dict(
-                status=status,
-                results=self.trials,
-                events=list(map(asdict, self.events)),
-            ),
-        )
+            save_json(handoff_path, asdict(report))
+        try:
+            save_json(
+                self.directory / "session.json",
+                self.plan
+                | dict(
+                    status=status,
+                    results=self.trials,
+                    events=list(map(asdict, self.events)),
+                ),
+            )
+        except Exception:
+            if report:
+                handoff_path.unlink(missing_ok=True)
+            raise
+
+    def _interrupt_feedback(self):
+        if (
+            self.phase == Phase.FEEDBACK
+            and self.trials
+            and self.trials[-1]["trial"] == self.trial
+            and self.trials[-1]["hit"]
+        ):
+            self.trials[-1]["interrupted"] = True
 
     def pause(self):
         if not self.running or self.paused:
             raise ValueError("不可暂停")
-        self.interlock.stop()
+        try:
+            self.interlock.stop()
+        except Exception:
+            self._record_abort("暂停时停止应答失败")
+            raise
         self.paused = True
         self._mark("暂停 · 停止输出")
-        if self.phase == Phase.FEEDBACK and self.trials[-1]["hit"]:
-            self.trials[-1]["interrupted"] = True
+        self._interrupt_feedback()
         if self.phase == Phase.IMAGERY:
             self.decoder.reset()
             self.recent.clear()
             self.mi = IntentResult()
+            self.quality = False
+            self.topo = [0.0] * 8
 
     def resume(self):
         if not self.paused:
             raise ValueError("未暂停")
-        self.interlock.heartbeat()
+        self._authorize()
         self.paused = False
         self._mark("继续训练")
 
+    def _record_abort(self, reason):
+        self._interrupt_feedback()
+        self.paused = False
+        self.phase = Phase.ABORTED
+        self.mi = IntentResult()
+        self.topo = [0.0] * 8
+        self._mark(reason)
+        self._save("aborted")
+
     def abort(self, reason="手动终止", emergency=False):
-        if emergency:
-            self.interlock.estop()
-        elif self.running:
-            self.interlock.stop()
-        if self.running:
-            self.paused = False
-            self.phase = Phase.ABORTED
-            self.mi = IntentResult()
-            self.topo = [0.0] * 8
-            self._mark(reason)
-            self._save("aborted")
+        try:
+            if emergency:
+                self.interlock.estop()
+            elif self.running:
+                self.interlock.stop()
+        finally:
+            # A missing stop ACK latches the interlock. It must not leave the
+            # session running or allow the next tick to resume acquisition.
+            if self.running:
+                self._record_abort(reason)
 
     def tick(self):
         if self.paused:
@@ -284,8 +324,9 @@ class SessionEngine:
         self.pulses.append(p.pulses)
         self.elapsed += 1
         self.ticks += 1
-        if hz and (p.bad.any() or not np.isfinite(p.data).all()):
-            self.trials[-1]["interrupted"] = True
+        if hz and (
+            p.bad.any() or not np.isfinite(p.data).all() or (~b.valid & ~b.blank).any()
+        ):
             self.abort("反馈期导联或采样异常")
             return
         if self.phase in (Phase.PRE, Phase.POST):
@@ -342,7 +383,7 @@ class SessionEngine:
             trial=self.trial,
             elapsed=self.elapsed,
             total=self.total,
-            remaining=max(0, self.duration - self.ticks),
+            remaining=max(0, self.duration - self.ticks) if self.running else 0,
             mi=asdict(self.mi),
             safety=asdict(self.interlock.status()),
             events=list(map(asdict, self.events[-30:])),

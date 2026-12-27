@@ -2,26 +2,13 @@ import { Bone, Euler, Object3D, Quaternion, Vector3 } from 'three';
 import type { GestureId, Side } from '../types/protocol';
 // Radians relative to the XR rig. Finger tuples: spread, MCP, PIP, DIP.
 // The mesh already has PIP and DIP flexion at bind time.
-type Finger = [
-  number,
-  number,
-  number,
-  number
-];
+type Finger = [number, number, number, number];
 interface Pose {
   wrist: number;
-  thumb: [
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number
-  ];
-  fingers: Finger[];
+  thumb: [number, number, number, number, number, number, number];
+  fingers: [Finger, Finger, Finger, Finger];
 }
-const relaxed: Finger[] = [[-.11, .45, .1, .04], [.055, .34, .24, .08], [.13, .42, .28, .12], [.18, .45, .32, .15]];
+const relaxed: Pose['fingers'] = [[-.11, .45, .1, .04], [.055, .34, .24, .08], [.13, .42, .28, .12], [.18, .45, .32, .15]];
 export const poses: Record<GestureId | 'rest', Pose> = {
   rest: { wrist: 0, thumb: [-.07, .15, .15, -.12, .08, -.21, .06], fingers: relaxed },
   hand_open: { wrist: 0, thumb: [.1, 0, -.02, .03, -.09, -.08, 0], fingers: [
@@ -41,11 +28,7 @@ export const poses: Record<GestureId | 'rest', Pose> = {
 
 function offsets(p: Pose) {
   const t = p.thumb;
-  const rotations: Record<string, [
-    number,
-    number,
-    number
-  ]> = {
+  const rotations: Record<string, [number, number, number]> = {
     Wrist: [0, 0, p.wrist], Thumb_Metacarpal: [t[0], t[1], t[2]], Thumb_Proximal: [t[3], 0, t[4]], Thumb_Distal: [t[5], 0, t[6]]
   };
   const names = ['Index', 'Middle', 'Ring', 'Little'];
@@ -57,13 +40,17 @@ function offsets(p: Pose) {
   return rotations;
 }
 
+const rotationsByPose = new Map(Object.entries(poses).map(([id, pose]) => [id, offsets(pose)]));
+const jointNames = new Set(Object.keys(rotationsByPose.get('rest')!));
+
 export function rig(root: Object3D, side: Side) {
   const sign = side === 'right' ? 1 : -1;
   const joints: {
     bone: Bone;
     targets: Map<string, Quaternion>;
   }[] = [];
-  const wrist = root.getObjectByName('Wrist_' + (sign === 1 ? 'R' : 'L'))!;
+  const wrist = root.getObjectByName('Wrist_' + (sign === 1 ? 'R' : 'L'));
+  if (!(wrist instanceof Bone)) throw Error('手部模型缺少腕关节');
   // Put local +Y upright and the palmar normal toward the viewer.
   const inverseWrist = wrist.getWorldQuaternion(new Quaternion()).invert();
   root.quaternion.setFromAxisAngle(new Vector3(0, 1, 0), sign * Math.PI / 2).multiply(inverseWrist);
@@ -71,20 +58,23 @@ export function rig(root: Object3D, side: Side) {
   root.traverse(bone => {
     if (!(bone instanceof Bone))
       return;
-    const bind = bone.quaternion.clone();
     const name = bone.name.slice(0, -2);
+    if (!jointNames.has(name)) return;
+    const bind = bone.quaternion.clone();
     const targets = new Map<string, Quaternion>();
-    for (const [id, pose] of Object.entries(poses)) {
-      const [x, y, z] = offsets(pose)[name] ?? [0, 0, 0];
+    for (const [id, rotations] of rotationsByPose) {
+      const [x, y, z] = rotations[name];
       targets.set(id, bind.clone().multiply(new Quaternion().setFromEuler(new Euler(x, y * sign, z * sign))));
     }
     joints.push({ bone, targets });
   });
   const tmp = new Quaternion();
   return (id: GestureId, amount: number, dt: number) => {
+    const blend = 1 - Math.exp(-10 * dt);
     for (const { bone, targets } of joints) {
-      tmp.copy(targets.get('rest')!).slerp(targets.get(id)!, amount);
-      bone.quaternion.slerp(tmp, 1 - Math.exp(-10 * dt));
+      const rest = targets.get('rest')!;
+      tmp.copy(rest).slerp(targets.get(id) ?? rest, amount);
+      bone.quaternion.slerp(tmp, blend);
     }
   };
 }

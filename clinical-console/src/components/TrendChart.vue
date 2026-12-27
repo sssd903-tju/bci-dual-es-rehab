@@ -15,9 +15,12 @@ export interface ChartPoint {
 }
 const props = defineProps<{ points?: ChartPoint[] }>();
 const historyPoints = computed(() => props.points ?? []);
-const livePoints = computed(() => trend.value.map((v, i) => [
-  (150 - trend.value.length + i) * 3, 72 - 68 * v,
-].join(",")).join(" "));
+// Leave unobserved ticks blank instead of drawing a continuous confidence trace.
+const livePath = computed(() => trend.value.map((v, i, values) => {
+  if (v === null) return "";
+  const command = values[i - 1] == null ? "M" : "L";
+  return command + (150 - values.length + i) * 3 + "," + (72 - 68 * v);
+}).join(" "));
 const container = ref<HTMLDivElement>();
 const width = ref(760);
 const height = 156;
@@ -82,7 +85,7 @@ watch(container, (el, _, onCleanup) => {
       <path v-for="x in 11" :key="x" :d="'M' + (x - 1) * 45 + ' 4v68'" stroke="var(--surface-hover)" />
       <path v-for="y in [4, 38, 72]" :key="y" :d="'M0 ' + y + 'h450'" stroke="var(--line)" />
       <path v-if="config" :d="'M0 ' + (72 - 68 * config.tau_mi) + 'h450'" stroke="var(--amber)" stroke-dasharray="5 4" />
-      <polyline :points="livePoints" fill="none" stroke="var(--success)" stroke-width="2" vector-effect="non-scaling-stroke" />
+      <path :d="livePath" fill="none" stroke="var(--success)" stroke-width="2" vector-effect="non-scaling-stroke" />
     </svg>
   </div>
   <div v-else ref="container" class="chart trend-chart tabular" @keydown.esc="clear">

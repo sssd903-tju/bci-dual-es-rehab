@@ -3,9 +3,11 @@ import json
 import tempfile
 import io
 from dataclasses import asdict, replace
+from unittest.mock import patch
 import numpy as np
 from eeg_bridge.server import Service, handler, sse, static_file
 from eeg_bridge.eeg_checkpoint import handoff
+from eeg_bridge.patient_store import save_json
 from eeg_bridge.modes.teas_deqi_contract import TeasDeqiContract, load_handoff
 from eeg_bridge.types import BlockPhase as Phase, ProtocolArm
 from eeg_bridge.stimulator import Message
@@ -212,8 +214,11 @@ class TestService(unittest.TestCase):
         self.service.tick()
         head, body = request(b"GET /api/stream HTTP/1.0\r\n\r\n")
         self.assertIn(b"text/event-stream", head)
-        self.assertEqual(body, sse(self.e.snapshot()))
-        self.assertEqual(json.loads(body[6:])["elapsed"], 1)
+        state = json.loads(body[6:])
+        self.assertEqual(body, sse(state))
+        self.assertGreater(state.pop("snapshot_seq"), 0)
+        self.assertEqual(state, self.e.snapshot())
+        self.assertEqual(state["elapsed"], 1)
 
     def test_default_arm_a_left_hand(self):
         self.post("session/start", dict(patient_id="P002", gesture_id="tripod_grasp"))
@@ -247,6 +252,95 @@ class TestService(unittest.TestCase):
         self.post("session/resume")
         self.service.tick()
         self.assertFalse(self.e.trials[0]["hit"])
+
+    def test_contract_rejects_invalid_metrics_and_detaches_review(self):
+        self.post("session/start", self.plan)
+        self.run_until(Phase.COMPLETE)
+        path = self.e.directory / "eeg1_handoff.json"
+        report = load_handoff(path)
+        review = TeasDeqiContract().prepare(report)
+        review["baseline"]["mu"]["C3"] = -1
+        review["hint"]["note"] = ""
+        self.assertGreater(report.eeg1_summary.bandpowers["mu"]["C3"], 0)
+        self.assertTrue(report.downstream_teas_hint["note"])
+        for section, key, value in (
+            ("mi_fes_metrics", "trials_triggered", 3),
+            ("mi_fes_metrics", "trigger_rate", 0),
+            ("mi_fes_metrics", "mean_confidence", True),
+            ("delta_eeg1_minus_eeg0", "emg_change_ratio", float("nan")),
+            ("downstream_teas_hint", "emg_tension_alert", "false"),
+            ("downstream_teas_hint", "suggested_next_strategy", "unknown"),
+        ):
+            data = asdict(report)
+            data[section][key] = value
+            path.write_text(json.dumps(data))
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                load_handoff(path)
+
+    def test_abort_on_failed_stop_records_interrupted_feedback(self):
+        self.post("session/start", self.plan)
+        self.run_until(Phase.FEEDBACK)
+        with patch.object(
+            self.e.interlock.driver, "exchange", side_effect=TimeoutError
+        ):
+            with self.assertRaises(TimeoutError):
+                self.e.abort()
+        self.assertTrue(self.e.interlock.latched)
+        self.assertFalse(self.e.running)
+        session = json.loads((self.e.directory / "session.json").read_text())
+        self.assertEqual(session["status"], "aborted")
+        self.assertTrue(session["results"][-1]["interrupted"])
+
+    def test_failed_control_ack_ends_session_and_allows_review(self):
+        for command in ("start", "pause", "resume"):
+            if command != "start":
+                self.post("session/start", self.plan)
+            if command == "resume":
+                self.post("session/pause")
+            body = self.plan if command == "start" else {}
+            with (
+                self.subTest(command=command),
+                patch.object(self.e.interlock.driver, "exchange", return_value=b""),
+            ):
+                self.post("session/" + command, body, 400)
+                self.assertEqual(self.e.phase, Phase.ABORTED)
+                self.assertFalse(self.e.paused)
+                self.assertTrue(self.e.interlock.latched)
+                self.assertFalse((self.e.directory / "eeg1_handoff.json").exists())
+            self.post("clear-estop", {"operator_id": "tester"})
+
+    def test_feedback_rejects_spike_outside_pulse_blanking(self):
+        self.post("session/start", self.plan)
+        self.run_until(Phase.FEEDBACK)
+        recv = self.e.amp.recv
+
+        def spike(*args):
+            p = recv(*args)
+            p.data[5, 0] = 200
+            return p
+
+        with patch.object(self.e.amp, "recv", spike):
+            self.service.tick()
+        self.assertEqual(self.e.phase, Phase.ABORTED)
+        self.assertFalse(self.e.interlock.status().active)
+        self.assertTrue(self.e.trials[0]["interrupted"])
+
+    def test_failed_session_save_withdraws_handoff(self):
+        self.post("session/start", self.plan)
+        self.run_until(Phase.POST)
+
+        def fail_session(path, data):
+            if path.name == "session.json":
+                raise OSError("disk full")
+            save_json(path, data)
+
+        with patch("eeg_bridge.session_engine.save_json", fail_session):
+            with self.assertRaises(OSError):
+                for _ in range(self.e.duration):
+                    self.e.tick()
+        self.assertFalse((self.e.directory / "eeg1_handoff.json").exists())
+        self.assertFalse(self.e.interlock.status().authorized)
+        self.assertNotIn("训练完成", [m.label for m in self.e.events])
 
     def test_lost_lead_during_feedback_stops_and_blocks_report(self):
         self.post("session/start", self.plan)

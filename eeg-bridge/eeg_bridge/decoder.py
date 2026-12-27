@@ -1,5 +1,7 @@
 """Binary rest versus imagery for one prescribed gesture and side."""
 
+from zipfile import BadZipFile
+
 import numpy as np
 from scipy.linalg import eigh
 from scipy.special import expit
@@ -14,16 +16,23 @@ class CSPModel:
     def features(self, x):
         return np.log(np.var(np.asarray(x) @ self.filters, axis=1) + 1e-9)
 
-    def fit(self, x, y):
+    @staticmethod
+    def _epochs(x, y):
         x, y = np.asarray(x, float), np.asarray(y)
         if (
             x.ndim != 3
+            or x.shape[1] < 2
+            or x.shape[2] != len(MONTAGE)
             or not np.isfinite(x).all()
             or y.shape != (len(x),)
             or set(y) != {0, 1}
             or min(sum(y == i) for i in (0, 1)) < 2
         ):
             raise ValueError("need labeled rest and imagery epochs")
+        return x, y
+
+    def fit(self, x, y):
+        x, y = self._epochs(x, y)
         centered = x - x.mean(1, keepdims=True)
         cov = centered.transpose(0, 2, 1) @ centered
         cov /= np.trace(cov, axis1=1, axis2=2)[:, None, None] + 1e-9
@@ -39,12 +48,18 @@ class CSPModel:
         return self
 
     def predict(self, x):
-        return expit(self.features(x) @ self.weight + self.bias)
+        # Even finite coefficients from a corrupt file can overflow the
+        # projection. Reject invalid logits before sigmoid saturation.
+        with np.errstate(over="ignore", invalid="ignore"):
+            logits = self.features(x) @ self.weight + self.bias
+        if not np.isfinite(logits).all():
+            raise ValueError("模型预测无效")
+        return expit(logits)
 
     @classmethod
     def cross_val(cls, x, y, folds=4):
-        x, y = np.asarray(x), np.asarray(y)
-        if folds < 2 or min(sum(y == i) for i in (0, 1)) < folds:
+        x, y = cls._epochs(x, y)
+        if type(folds) is not int or not 2 <= folds <= min(sum(y == i) for i in (0, 1)):
             raise ValueError("insufficient folds")
         parts = [np.array_split(np.flatnonzero(y == i), folds) for i in (0, 1)]
         correct = 0
@@ -63,12 +78,24 @@ class CSPModel:
     @classmethod
     def load(cls, path):
         model = cls()
-        with np.load(path, allow_pickle=False) as f:
-            for name, shape in (("filters", (8, 4)), ("weight", (4,)), ("bias", ())):
-                val = f[name]
-                if val.shape != shape or not np.all(np.isfinite(val)):
-                    raise ValueError("模型损坏")
-                setattr(model, name, val)
+        try:
+            with np.load(path, allow_pickle=False) as f:
+                for name, shape in (
+                    ("filters", (len(MONTAGE), 4)),
+                    ("weight", (4,)),
+                    ("bias", ()),
+                ):
+                    val = f[name]
+                    if (
+                        not isinstance(val, np.ndarray)
+                        or val.shape != shape
+                        or val.dtype.kind != "f"
+                        or not np.all(np.isfinite(val))
+                    ):
+                        raise ValueError("模型损坏")
+                    setattr(model, name, val)
+        except (BadZipFile, EOFError, TypeError, KeyError, ValueError) as exc:
+            raise ValueError("模型损坏") from exc
         return model
 
 

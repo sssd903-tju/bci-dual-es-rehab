@@ -99,6 +99,7 @@ name = "bci-dual-es-console"
 version = "1.0.0"
 dependencies = [
  "libc",
+ "png",
  "serde",
  "serde_json",
  "tauri",

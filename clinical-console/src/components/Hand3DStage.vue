@@ -5,10 +5,18 @@ import { Scene, PerspectiveCamera, WebGLRenderer, HemisphereLight, DirectionalLi
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { rig } from '../services/handPoses';
-import { patient, gestureId, gesture, preview, live, phaseName, online } from '../services/consoleStore';
-const host = ref<HTMLDivElement>(), failed = ref(false);
-const side = computed(() => patient.value?.affected_side ?? 'right');
+import { affectedSide, gestureId, gesture, preview, live, phaseName, online } from '../services/consoleStore';
+const host = ref<HTMLDivElement>(), modelError = ref(false), contextLost = ref(false);
+const failed = computed(() => modelError.value || contextLost.value);
+const side = computed(() => affectedSide.value ?? 'right');
 const active = computed(() => online.value && live.value?.safety.active);
+const stageLabel = computed(() => {
+  const s = live.value;
+  if (!s?.running) return preview.value ? '动作预览' : '静息';
+  if (!online.value) return '信号中断';
+  if (s.paused) return '已暂停';
+  return active.value ? 'FES 反馈' : phaseName[s.phase];
+});
 const amount = computed(() => {
   const s = live.value;
   if (!s?.running)
@@ -31,7 +39,7 @@ onMounted(() => {
     if (!context) throw new Error('WebGL 2 unavailable');
     renderer = new WebGLRenderer({ canvas, context, alpha: true, antialias: true });
   } catch {
-    failed.value = true;
+    contextLost.value = true;
     return;
   }
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -55,8 +63,15 @@ onMounted(() => {
   const skin = new MeshStandardMaterial({ color: 0xdfb496, roughness: .73 });
   const normal = skin.color.clone(), stim = new Color(0x94d6c8);
   let hand: Group | undefined, solve: ReturnType<typeof rig> | undefined, token = 0;
+  function releaseMaterials(mesh: Mesh) {
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const material of materials) {
+      if (material !== skin) material.dispose();
+    }
+  }
   function release(root?: Group) {
     root?.traverse(m => { if (m instanceof Mesh) {
+      releaseMaterials(m);
       m.geometry.dispose();
       if (m instanceof SkinnedMesh)
         m.skeleton.dispose();
@@ -66,7 +81,7 @@ onMounted(() => {
   }
   const stop = watch(side, async (value) => {
     const id = ++token;
-    failed.value = false;
+    modelError.value = false;
     release(hand);
     hand = undefined;
     solve = undefined;
@@ -78,7 +93,7 @@ onMounted(() => {
       }
       hand = gltf.scene;
       hand.traverse(m => { if (m instanceof Mesh) {
-        m.material.dispose();
+        releaseMaterials(m);
         m.material = skin;
         m.frustumCulled = false;
       } });
@@ -87,8 +102,12 @@ onMounted(() => {
       reset();
     }
     catch {
-      if (token === id)
-        failed.value = true;
+      if (token === id) {
+        release(hand);
+        hand = undefined;
+        solve = undefined;
+        modelError.value = true;
+      }
     }
   }, { immediate: true });
   const resize = new ResizeObserver(() => {
@@ -97,13 +116,19 @@ onMounted(() => {
       return;
     renderer.setSize(w, h);
     camera.aspect = w / h;
+    // Preserve the open hand's horizontal field of view in tall calibration panes.
+    camera.zoom = Math.min(1, camera.aspect / .8);
     camera.updateProjectionMatrix();
   });
   resize.observe(el);
-  canvas.addEventListener('webglcontextlost', () => { failed.value = true; });
+  const lost = () => { contextLost.value = true; };
+  const restored = () => { contextLost.value = false; };
+  canvas.addEventListener('webglcontextlost', lost);
+  canvas.addEventListener('webglcontextrestored', restored);
   let last = performance.now();
   renderer.setAnimationLoop(now => {
-    const dt = Math.min(.1, (now - last) / 1000);
+    if (failed.value) return;
+    const dt = Math.max(0, Math.min(.1, (now - last) / 1000));
     last = now;
     solve?.(gestureId.value, amount.value, dt);
     skin.color.lerp(active.value ? stim : normal, .12);
@@ -114,11 +139,14 @@ onMounted(() => {
     token++;
     stop();
     resize.disconnect();
+    canvas.removeEventListener('webglcontextlost', lost);
+    canvas.removeEventListener('webglcontextrestored', restored);
     renderer.setAnimationLoop(null);
     release(hand);
     skin.dispose();
     orbit.dispose();
     renderer.dispose();
+    if (!contextLost.value && renderer.extensions.has('WEBGL_lose_context')) renderer.forceContextLoss();
     canvas.remove();
   };
 });
@@ -128,18 +156,18 @@ onUnmounted(() => dispose());
 <template>
   <div class="stage">
     <div ref="host" class="render"></div>
+    <div class="fallback" v-if="failed" role="status"><Box/><b>{{gesture?.name}}</b>3D 预览不可用，请检查 WebGL 2 或模型文件</div>
     <div class="stage-label">
       <span class="badge" :class="{teal:active}">
         {{side==='right'?'右手':'左手'}}
         ·
-        {{active?'FES 反馈':live?.paused?'已暂停':live?.running?phaseName[live.phase]:preview?'动作预览':'静息'}}
+        {{stageLabel}}
       </span>
     </div>
-    <div class="stage-actions">
+    <div class="stage-actions" v-if="!failed">
       <button v-if="!live?.running" @click="preview=!preview">{{preview?'还原静息':'预览动作'}}</button>
       <button aria-label="重置视角" title="重置视角" @click="reset()"><RotateCcw/></button>
     </div>
-    <div class="fallback" v-if="failed"><Box/><b>{{gesture?.name}}</b>3D 预览不可用，请检查 WebGL 2 或模型文件</div>
     <div class="target"><strong>CH{{gesture?.channel}}</strong> {{gesture?.muscle}}</div>
     <small class="orbit" v-if="!failed"><Move3d/> 拖动旋转 · 滚轮缩放</small>
   </div>

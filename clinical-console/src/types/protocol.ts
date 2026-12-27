@@ -88,6 +88,7 @@ export interface HistoryRow extends Plan {
 }
 
 export interface State {
+  snapshot_seq: number;
   session_id: string;
   patient_id: string;
   plan: Plan | null;

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { live, patient, config } from '../services/consoleStore';
-const target = computed(() => patient.value?.affected_side === 'left' ? 'C4' : 'C3');
+import { live, affectedSide, config } from '../services/consoleStore';
+const target = computed(() => affectedSide.value === 'left' ? 'C4' : 'C3');
 const coords = [[120, 51], [120, 84], [65, 119], [120, 119], [175, 119], [77, 157], [163, 157], [120, 189]];
 </script>
 
@@ -20,8 +20,8 @@ const coords = [[120, 51], [120, 84], [65, 119], [120, 119], [175, 119], [77, 15
         <circle cx="120" cy="122" r="100"/>
         <path d="M20 120H220M120 22V222M36 69Q120 102 204 69M36 173Q120 140 204 173" stroke-dasharray="3 4" fill="none"/>
       </g>
-      <g v-for="([x,y],i) in coords" :transform="'translate('+x+' '+y+')'">
-        <circle r="42" fill="url(#erd)" :opacity="Math.min(1,Math.max(0,-live!.eeg.topo[i]/10))"/>
+      <g v-for="([x,y],i) in coords" :key="config!.channels[i]" :transform="'translate('+x+' '+y+')'">
+        <circle v-if="live!.mi.valid" r="42" fill="url(#erd)" :opacity="Math.min(1,Math.max(0,-live!.eeg.topo[i]/10))"/>
         <circle r="15" :fill="config!.channels[i]===target?'#0f766e':'white'" stroke="#b5c7d5"/>
         <text y="4" text-anchor="middle" :fill="config!.channels[i]===target?'white':'#28445b'">
           {{config!.channels[i]}}
