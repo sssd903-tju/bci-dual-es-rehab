@@ -8,14 +8,14 @@ import { live, online, control, config } from "../services/consoleStore";
     <div class="status-line">
       <span class="status-device">脑电</span>
       <span class="status-value">
-        <span class="dot" :class="{ ok: online }"></span>
+        <span class="dot" :class="!online || live?.paused ? 'warn' : live?.eeg.quality ? 'ok' : ''"></span>
         {{ online ? config?.fs + " Hz · 模拟" : "离线" }}
       </span>
     </div>
     <div class="status-line">
       <span class="status-device">FES 刺激器</span>
       <span class="status-value">
-        <span class="dot" :class="{ ok: online && !live?.safety.latched, fault: live?.safety.latched }"></span>
+        <span class="dot" :class="live?.safety.latched ? 'fault' : !online ? 'warn' : live?.safety.active ? 'ok' : ''"></span>
         {{ !online ? "离线" : live?.safety.latched ? "已锁存" : live?.safety.active ? "模拟输出" : live?.safety.authorized ? "已授权" : "模拟待机" }}
       </span>
     </div>

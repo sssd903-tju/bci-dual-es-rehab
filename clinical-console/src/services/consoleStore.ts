@@ -127,6 +127,9 @@ export function choose(id: GestureId, params = config.value?.gestures[id]) {
 }
 
 export function select(p: Patient) {
+  // Profile edits update the record in place. Only a patient change should
+  // load defaults over the operator's current prescription and preview.
+  if (p.patient_id === patientId.value) return;
   patientId.value = p.patient_id;
   choose(p.default_gesture);
 }
@@ -192,7 +195,9 @@ export async function savePatient(data: Patient) {
   let success = false;
   await mutate(async () => {
     const saved = await api<Patient>('patients', data);
-    patients.value = [...patients.value.filter(p => p.patient_id !== saved.patient_id), saved];
+    const index = patients.value.findIndex(p => p.patient_id === saved.patient_id);
+    if (index < 0) patients.value.push(saved);
+    else patients.value[index] = saved;
     if (!live.value?.running) {
       const next = saved.archived ? patients.value.find(p => !p.archived) : saved;
       if (next) select(next);
@@ -203,13 +208,30 @@ export async function savePatient(data: Patient) {
   return success;
 }
 
+// SSE snapshots overlap by up to 100 rows. Keep a little more than four seconds
+// so the scope can play behind the newest packet without losing its left edge.
+function appendSamples(eeg: State['eeg'], count: number) {
+  if (count <= 0) return;
+  const capacity = Math.ceil(4.25 * config.value!.fs);
+  const rows = eeg.samples.slice(-Math.min(count, capacity));
+  // An empty row is missing time, distinct from an actual zero on every lead.
+  // Only mark gaps between observations, never before the first observation.
+  const missing = samples.value.length ? Math.min(count, capacity) - rows.length : 0;
+  const gaps = Array.from({ length: missing }, (): number[] => []);
+  samples.value = samples.value.concat(gaps, rows).slice(-capacity);
+}
+
 function ingest(s: State) {
   if (!Number.isSafeInteger(s?.snapshot_seq) || typeof s.running !== 'boolean' ||
-      !s.safety || !s.mi || !Array.isArray(s.eeg?.samples)) throw Error('信号桥状态无效');
+      !s.safety || !s.mi || !Array.isArray(s.eeg?.samples) ||
+      !Number.isSafeInteger(s.eeg.end) || s.eeg.end < 0) throw Error('信号桥状态无效');
   // REST and SSE can arrive out of order, even during a pause at the same EEG index.
   if (s.snapshot_seq <= lastSnapshot) return;
   const prev = live.value;
-  const fresh = lastSnapshot < 0 || prev?.session_id !== s.session_id || s.eeg.end < prev.eeg.end;
+  // A new transport can resume the same acquisition. Only reset the sample
+  // clock for a new recording, a different patient or a source rewind.
+  const fresh = !prev || prev.session_id !== s.session_id ||
+    prev.patient_id !== s.patient_id || s.eeg.end < prev.eeg.end;
   if (fresh) {
     samples.value = [];
     trend.value = [];
@@ -222,11 +244,7 @@ function ingest(s: State) {
     choose(p.gesture_id, p.fes);
     Object.assign(plan, { protocol_arm: p.protocol_arm, trials: p.trials, pre_seconds: p.pre_seconds, post_seconds: p.post_seconds });
   }
-  const count = s.eeg.end - (fresh ? 0 : prev?.eeg.end ?? 0);
-  if (count > s.eeg.samples.length) samples.value = [];
-  if (count > 0) {
-    samples.value = samples.value.concat(s.eeg.samples.slice(-count)).slice(-4 * config.value!.fs);
-  }
+  appendSamples(s.eeg, s.eeg.end - (fresh ? 0 : prev.eeg.end));
   if (s.running && (fresh || s.elapsed !== prev?.elapsed)) {
     const missed = fresh ? 0 : Math.max(0, Math.min(149, s.elapsed - (prev?.elapsed ?? 0) - 1));
     trend.value = [...trend.value, ...Array(missed).fill(null), s.mi.valid ? s.mi.confidence : null].slice(-150);
@@ -255,8 +273,6 @@ export function disconnect() {
   source?.close();
   source = undefined;
   online.value = false;
-  trend.value = [];
-  samples.value = [];
 }
 
 export async function connect() {

@@ -7,17 +7,21 @@ import { config, live, online, patientId, samples } from "../services/consoleSto
 const scaleModes = ["auto", 50, 100, 150, 200] as const;
 const waveScaleMode = ref<typeof scaleModes[number]>(50);
 const coreOnly = ref(false);
-const frozen = shallowRef<{ samples: number[][]; bad: boolean[] }>();
+const frozen = shallowRef<{ samples: number[][]; end: number; bad: boolean[] }>();
 // Freeze the display only. The stream, interlock and impedance readings stay live.
 function toggleFreeze() {
-  frozen.value = frozen.value ? undefined : { samples: samples.value, bad: live.value!.eeg.bad };
+  const { end, bad } = live.value!.eeg;
+  frozen.value = frozen.value ? undefined : { samples: samples.value, end, bad };
 }
-watch([online, patientId, () => live.value?.session_id], () => { frozen.value = undefined; });
+watch([patientId, () => live.value?.session_id], () => { frozen.value = undefined; });
+watch(() => live.value?.eeg.end, (end, prev) => {
+  if (end != null && prev != null && end < prev) frozen.value = undefined;
+});
 
 const signal = computed(() => online.value ? live.value?.eeg : undefined);
 const quality = computed(() => {
-  if (!signal.value) return { tone: "", text: "信号桥离线" };
-  if (!signal.value.samples.length) return { tone: "", text: "等待采样" };
+  if (!signal.value) return { tone: "warn", text: "信号桥离线" };
+  if (!signal.value.samples.length) return { tone: "warn", text: "等待采样" };
   if (live.value?.paused) return { tone: "warn", text: "采样暂停" };
   return signal.value.quality
     ? { tone: "ok", text: "质量合格" }
@@ -41,7 +45,7 @@ const channels = computed(() => config.value!.channels.map((name, i) => {
       <span class="status-text" role="status" :class="quality.tone">
         <i class="dot" :class="quality.tone"></i>{{ quality.text }}
       </span>
-      <button class="btn" :disabled="!online || !samples.length" :aria-pressed="!!frozen" @click="toggleFreeze">
+      <button class="btn" :disabled="!frozen && (!online || !samples.length)" :aria-pressed="!!frozen" @click="toggleFreeze">
         {{ frozen ? "恢复波形" : "冻结波形" }}
       </button>
     </div>
@@ -66,7 +70,7 @@ const channels = computed(() => config.value!.channels.map((name, i) => {
           </div>
         </div>
         <div class="quality-strip tabular" aria-label="实时信号质量">
-          <span>{{ channels.filter(ch => ch.grade === '正常').length }} / {{ channels.length }} 导联正常</span>
+          <span>{{ signal?.samples.length ? channels.filter(ch => ch.grade === '正常').length : "—" }} / {{ channels.length }} 导联正常</span>
           <span>刺激伪迹消隐 {{ signal?.blank ?? "—" }} 个采样点</span>
           <span>{{ config!.fs }} Hz</span>
         </div>
@@ -77,7 +81,9 @@ const channels = computed(() => config.value!.channels.map((name, i) => {
       </div>
       <div class="scope-viewport">
         <EegScope :channels="config!.channels" :core-only="coreOnly" :window-seconds="4" :display-sfreq="config!.fs"
-          :samples="frozen?.samples ?? (online ? samples : [])" :scale="waveScaleMode" :bad="frozen?.bad ?? signal?.bad ?? []" />
+          :samples="frozen?.samples ?? samples" :end="frozen?.end ?? live?.eeg.end ?? 0"
+          :frozen="!!frozen" :online="online" :paused="!!live?.paused"
+          :scale="waveScaleMode" :bad="frozen?.bad ?? live?.eeg.bad ?? []" />
       </div>
     </section>
 

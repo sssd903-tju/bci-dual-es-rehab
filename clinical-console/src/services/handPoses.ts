@@ -1,5 +1,38 @@
 import { Bone, Euler, Object3D, Quaternion, Vector3 } from 'three';
-import type { GestureId, Side } from '../types/protocol';
+import type { GestureId, Side, State } from '../types/protocol';
+
+// In the upright rig, +X is the right thumb, +Z is palmar and the wrist is at the origin.
+// View angles (degrees), distance and orbit centre (metres). Look through the pinch from
+// the radial side, above the other fingertips. Keep the wrist near profile in extension.
+const views: Record<GestureId, [azimuth: number, elevation: number, radius: number, x: number, y: number, z: number]> = {
+  hand_open:       [-17,  9, .365, .006, .065,  .002],
+  full_grasp:      [-32, 16, .260,    0, .037,  .012],
+  pinch_grip:      [103, 17, .329, .005, .059,  .012],
+  wrist_extension: [ 75,  9, .326,    0, .047, -.035],
+  tripod_grasp:    [ 28, 27, .274, .002, .043,  .016]
+};
+
+export function handView(id: GestureId, side: Side, preview: boolean) {
+  const [azimuth, elevation, radius, x, y, z] = views[id];
+  const sign = side === 'right' ? 1 : -1;
+  const degrees = Math.PI / 180;
+  // In a live trial leave room for the whole trajectory without zooming with confidence.
+  const centreZ = id === 'wrist_extension' ? -.021 : .006;
+  const target = new Vector3(sign * x, preview ? y : .061, preview ? z : centreZ);
+  const offset = new Vector3().setFromSphericalCoords(preview ? radius : .365,
+    (90 - elevation) * degrees, sign * azimuth * degrees);
+  return { target, position: offset.add(target) };
+}
+
+export function poseAmount(state: State | undefined, preview: boolean, online: boolean) {
+  if (!state?.running) return preview ? 1 : 0;
+  if (state.paused || !online) return 0;
+  // A missing first MI window is not a measurement of zero confidence.
+  if (state.phase === 'cue' || (state.phase === 'imagery' && !state.mi.valid)) return .35;
+  if (state.phase === 'imagery') return state.mi.confidence * .55;
+  return state.safety.active ? 1 : 0;
+}
+
 // Radians relative to the XR rig. Finger tuples: spread, MCP, PIP, DIP.
 // The mesh already has PIP and DIP flexion at bind time.
 type Finger = [number, number, number, number];
@@ -69,12 +102,17 @@ export function rig(root: Object3D, side: Side) {
     joints.push({ bone, targets });
   });
   const tmp = new Quaternion();
+  let extension = 0;
   return (id: GestureId, amount: number, dt: number) => {
-    const blend = 1 - Math.exp(-10 * dt);
+    // Exponential damping in seconds, independent of the display refresh rate.
+    const blend = 1 - Math.exp(-12 * dt);
     for (const { bone, targets } of joints) {
       const rest = targets.get('rest')!;
       tmp.copy(rest).slerp(targets.get(id) ?? rest, amount);
       bone.quaternion.slerp(tmp, blend);
     }
+    // Keep the collar lip in step with the wrist, including during gesture changes.
+    extension += ((id === 'wrist_extension' ? amount : 0) - extension) * blend;
+    return extension;
   };
 }

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onActivated, ref, watch } from "vue";
 import TrendChart, { type ChartPoint } from "../components/TrendChart.vue";
 import { historyRows, history, showReport, gestures, online, locked, patientId } from "../services/consoleStore";
 import type { Arm, GestureId, HistoryRow } from "../types/protocol";
 
-onMounted(history);
+onActivated(history);
 const filterArm = ref<Arm | "all">("all");
 const filterGesture = ref<GestureId | "all">("all");
 const filterStatus = ref<HistoryRow["status"] | "all">("all");
@@ -119,8 +119,8 @@ const chartPoints = computed<ChartPoint[]>(() => {
           <td>{{ row.results.length }} / {{ row.trials }}</td>
           <td>{{ percent(triggerRate(row)) }}</td>
           <td>
-            <span class="status-text" :class="{ ok: row.ready }">
-              <i class="dot" :class="row.ready ? 'ok' : 'warn'"></i>
+            <span class="status-text" :class="{ warn: !row.ready }">
+              <i class="dot" :class="row.ready ? 'current' : 'warn'"></i>
               {{ row.ready ? "已提取" : row.status === "aborted" ? "已中止" : "缺少报告" }}
             </span>
           </td>

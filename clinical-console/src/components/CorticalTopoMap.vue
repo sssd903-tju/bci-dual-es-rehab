@@ -14,8 +14,8 @@ const coords = [[120, 51], [120, 84], [65, 119], [120, 119], [175, 119], [77, 15
     <svg viewBox="0 0 240 236" role="img" :aria-label="'μ 节律 ERD 地形图，对侧导联 ' + target">
       <defs>
         <radialGradient id="erd">
-          <stop stop-color="#0f766e"/>
-          <stop offset="1" stop-color="#0f766e" stop-opacity="0"/>
+          <stop stop-color="var(--success)"/>
+          <stop offset="1" stop-color="var(--success)" stop-opacity="0"/>
         </radialGradient>
       </defs>
       <g stroke="#adbfd0" fill="#f8fafc" stroke-width="1.5">
@@ -25,7 +25,7 @@ const coords = [[120, 51], [120, 84], [65, 119], [120, 119], [175, 119], [77, 15
       </g>
       <g v-for="([x,y],i) in coords" :key="config!.channels[i]" :transform="'translate('+x+' '+y+')'">
         <circle v-if="live!.mi.valid" r="42" fill="url(#erd)" :opacity="Math.min(1,Math.max(0,-live!.eeg.topo[i]/10))"/>
-        <circle r="15" :fill="config!.channels[i]===target?'#0f766e':'white'" stroke="#b5c7d5"/>
+        <circle r="15" :fill="config!.channels[i] === target ? 'var(--primary)' : 'white'" stroke="#b5c7d5"/>
         <text y="4" text-anchor="middle" :fill="config!.channels[i]===target?'white':'#28445b'">
           {{config!.channels[i]}}
         </text>

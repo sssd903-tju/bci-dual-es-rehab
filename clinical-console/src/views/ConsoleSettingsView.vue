@@ -19,8 +19,8 @@ const rows = computed(() => {
   <header class="page-heading">
     <h1 class="page-title">系统设置</h1>
     <div class="row">
-      <span class="status-text" :class="{ ok: online }" role="status">
-        <i class="dot" :class="{ ok: online }" />{{ online ? "信号桥已连接" : "信号桥离线" }}
+      <span class="status-text" :class="{ warn: !online }" role="status">
+        <i class="dot" :class="online ? 'current' : 'warn'" />{{ online ? "信号桥已连接" : "信号桥离线" }}
       </span>
       <button class="btn" v-if="desktop" @click="openRecordingsDir">打开记录目录</button>
     </div>

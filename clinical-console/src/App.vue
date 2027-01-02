@@ -3,7 +3,7 @@ import { ref, watch, onMounted, onUnmounted } from "vue";
 import { Activity, Pause, Play, Square, History, PanelsTopLeft, SlidersHorizontal, Settings } from "lucide-vue-next";
 import {
   connect, disconnect, online, live, control, error, config, busy, phaseName,
-  clock, desktop, bridgeUrl, connectionError, restartBridge, canRestart, restarting, patient,
+  clock, desktop, bridgeUrl, connectionError, restartBridge, canRestart, restarting, patient, patientId,
 } from "./services/consoleStore";
 import StartupSplash from "./components/StartupSplash.vue";
 import PatientArchive from "./components/PatientArchive.vue";
@@ -15,9 +15,31 @@ import CalibrationView from "./views/CalibrationView.vue";
 import ClinicalHistoryView from "./views/ClinicalHistoryView.vue";
 import ConsoleSettingsView from "./views/ConsoleSettingsView.vue";
 
-type TabId = "control" | "signals" | "calibration" | "history" | "settings";
+const views = {
+  control: SessionControlView,
+  signals: SignalMonitorView,
+  calibration: CalibrationView,
+  history: ClinicalHistoryView,
+  settings: ConsoleSettingsView,
+};
+type TabId = keyof typeof views;
 const splash = ref(!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 const activeTab = ref<TabId>("control");
+const main = ref<HTMLElement>();
+// KeepAlive retains the DOM nodes, but detaching a scroll pane can reset its
+// native scroll offset. Restore only panes the operator actually scrolled.
+let positions = new WeakMap<HTMLElement, number>();
+function rememberScroll(event: Event) {
+  const pane = event.target;
+  if (pane instanceof HTMLElement) positions.set(pane, pane.scrollTop);
+}
+watch(patientId, () => { positions = new WeakMap(); });
+watch(activeTab, () => {
+  main.value?.querySelectorAll<HTMLElement>("*").forEach(pane => {
+    const top = positions.get(pane);
+    if (top) pane.scrollTop = top;
+  });
+}, { flush: "post" });
 const operator = ref("");
 watch(() => live.value?.safety.latched, () => { operator.value = ""; });
 const mainTabs = [
@@ -52,7 +74,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <StartupSplash v-if="splash" @done="splash = false" />
+  <StartupSplash v-if="splash" :ready="online" @done="splash = false" />
   <div class="app-shell" :inert="!!splash">
     <aside class="sidebar">
       <header class="brand">
@@ -90,7 +112,7 @@ onUnmounted(() => {
       </div>
     </aside>
 
-    <main :key="activeTab" class="main-area">
+    <main ref="main" class="main-area" @scroll.capture="rememberScroll">
       <div class="page-container">
         <div v-if="!online" class="bridge-notice row-between compact-toolbar" role="status">
           <span v-if="restarting">正在重启信号桥…</span>
@@ -113,14 +135,12 @@ onUnmounted(() => {
           <button class="text-action" aria-label="关闭提示" @click="error = ''">关闭</button>
         </div>
         <template v-if="config && live">
-          <SessionControlView v-if="activeTab === 'control'" />
-          <SignalMonitorView v-else-if="activeTab === 'signals'" />
-          <CalibrationView v-else-if="activeTab === 'calibration'" />
-          <ClinicalHistoryView v-else-if="activeTab === 'history'" />
-          <ConsoleSettingsView v-else />
+          <KeepAlive>
+            <component :is="views[activeTab]" />
+          </KeepAlive>
           <footer v-if="live.running" class="session-actions tabular" aria-label="会话控制">
             <strong class="session-phase" role="status">
-              <i class="dot" :class="!online ? 'fault' : live.paused ? 'warn' : 'ok'"></i>
+              <i class="dot" :class="!online ? 'fault' : live.paused ? 'warn' : 'current'"></i>
               {{ !online ? '信号中断' : live.paused ? '已暂停' : phaseName[live.phase] }}
               <span>{{ patient?.name }}</span>
               <span>试次 {{ live.trial }} / {{ live.plan?.trials }}　触发 {{ live.hits }} 次</span>

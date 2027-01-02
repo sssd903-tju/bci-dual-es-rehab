@@ -63,7 +63,7 @@ async function updateModel(action: "run" | "save" | "load" | "reset") {
       <section class="archive-controls">
         <div class="section-header">
           <h2>本地模型</h2>
-          <span class="status-text" :class="{ ok: calibration.saved }">{{ calibration.saved ? "已有本地模型" : "尚未保存" }}</span>
+          <span class="status-text">{{ calibration.saved ? "已有本地模型" : "尚未保存" }}</span>
         </div>
         <p>模型按患者档案、患侧和手势分别保存。</p>
         <div class="model-buttons">
@@ -117,7 +117,7 @@ async function updateModel(action: "run" | "save" | "load" | "reset") {
   padding-top: 16px;
   color: var(--ink-secondary);
 }
-.launch .btn { height: 44px; padding-inline: 24px; font-weight: 600; }
+.launch .btn { padding-inline: 24px; font-weight: 600; }
 .model-pane {
   scroll-padding-bottom: 96px;
   border-left: 1px solid var(--line);
@@ -129,7 +129,7 @@ async function updateModel(action: "run" | "save" | "load" | "reset") {
 .archive-controls { margin-block: 24px; border-top: 1px solid var(--line); padding-top: 24px; }
 .gate { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-meta); color: var(--muted); }
 .gate .dot { background: currentColor; }
-.gate.pass, .ready { color: var(--success); }
+.gate.pass, .ready { color: var(--primary); }
 .readout { display: grid; grid-template-columns: repeat(2, 1fr); margin-block: 8px; }
 .readout > div { font-size: var(--fs-meta); }
 .readout > div + div { border-left: 1px solid var(--line); padding-left: 16px; }

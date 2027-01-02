@@ -3,11 +3,18 @@ export const motorCore = ["C3", "Cz", "C4"];
 </script>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowReactive, watch,
+} from "vue";
+import { playout, sampleAt } from "../services/scopes";
 
 const props = defineProps<{
   channels: string[];
   samples: number[][];
+  end: number;
+  online: boolean;
+  paused: boolean;
+  frozen: boolean;
   displaySfreq: number;
   windowSeconds: number;
   scale: "auto" | number;
@@ -16,63 +23,53 @@ const props = defineProps<{
 }>();
 
 const screen = ref<HTMLCanvasElement>();
-// The bridge sends time-major rows. Resolve indices before filtering so the
-// motor-only display still uses the original columns and electrode flags.
+// Column indices refer to the original time-major FIFO even in the three-lead view.
 const lanes = computed(() => props.channels.flatMap((name, index) => {
   const motor = motorCore.includes(name);
   if (props.coreOnly && !motor) return [];
-  const values = props.samples.map(row => row[index]);
-  let clips = 0;
-  const limit = props.scale === "auto" ? Infinity : Number(props.scale);
-  let peak: number | null = null;
-  for (const value of values) {
-    if (!Number.isFinite(value)) continue;
-    const magnitude = Math.abs(value);
-    peak = Math.max(peak ?? 0, magnitude);
-    if (magnitude > limit) clips++;
-  }
-  const tone = props.bad[index] ? "danger" : motor ? "core" : "peripheral";
-  const range = props.scale === "auto" ? 1.2 * Math.max(25, peak ?? 0) : Number(props.scale);
-  return { name, values, tone, peak, range, clips, motor };
+  return shallowReactive({ name, index, motor, clips: 0, peak: null as number | null, range: 0 });
 }));
 
-let pending = 0;
-let observer: ResizeObserver;
-let resolution: MediaQueryList;
-function paint() {
-  pending = 0;
+// Only dimensions, channel layout or scale can invalidate the static grid.
+const grid = document.createElement("canvas");
+let gridKey = "";
+let width = 0, height = 0;
+let colors: { motor: string; signal: string; idle: string; danger: string; gap: string };
+function rebuildGrid() {
   const canvas = screen.value;
-  const ctx = canvas?.getContext("2d");
-  if (!canvas || !ctx || !lanes.value.length) return;
-  const { width, height } = canvas.getBoundingClientRect();
+  if (!active || !canvas || !lanes.value.length) return;
+  ({ width, height } = canvas.getBoundingClientRect());
   if (!width || !height) return;
   const dpr = window.devicePixelRatio || 1;
-  const w = Math.round(width * dpr), h = Math.round(height * dpr);
-  if (canvas.width !== w) canvas.width = w;
-  if (canvas.height !== h) canvas.height = h;
-  ctx.setTransform(w / width, 0, 0, h / height, 0, 0);
-  ctx.clearRect(0, 0, width, height);
-
+  const key = [width, height, dpr, lanes.value.length, props.windowSeconds, props.scale].join("/");
+  if (gridKey === key) return;
+  gridKey = key;
+  canvas.width = grid.width = Math.round(width * dpr);
+  canvas.height = grid.height = Math.round(height * dpr);
+  const ctx = grid.getContext("2d")!;
+  ctx.setTransform(grid.width / width, 0, 0, grid.height / height, 0, 0);
   const style = getComputedStyle(canvas);
+  const color = (name: string) => style.getPropertyValue("--" + name);
+  colors = { motor: color("primary"), signal: color("success"), idle: color("channel-ink"),
+    danger: color("danger"), gap: color("muted") };
+
   const laneHeight = height / lanes.value.length;
   const snap = (v: number) => (Math.floor(v * dpr) + 0.5) / dpr;
+  ctx.lineWidth = 1 / dpr;
+  ctx.strokeStyle = color("line");
   ctx.beginPath();
   for (let second = 0; second <= props.windowSeconds; second++) {
-    const x = Math.min(width - 1 / dpr, second * width / props.windowSeconds);
-    ctx.moveTo(snap(x), 0);
-    ctx.lineTo(snap(x), height);
+    const x = snap(Math.min(width - 1 / dpr, second * width / props.windowSeconds));
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, height);
   }
-  ctx.lineWidth = 1 / dpr;
-  ctx.strokeStyle = style.getPropertyValue("--line");
-  ctx.stroke();
-  ctx.beginPath();
-  for (let y = laneHeight / 2; y < height; y += laneHeight) {
-    ctx.moveTo(0, snap(y));
-    ctx.lineTo(width, snap(y));
+  for (let i = 0; i < lanes.value.length; i++) {
+    const y = snap((i + 0.5) * laneHeight);
+    ctx.moveTo(0, y);
+    ctx.lineTo(width, y);
   }
   ctx.stroke();
-
-  // Short ticks mark the selected vertical limits without obscuring the trace.
+  ctx.strokeStyle = color("line-strong");
   ctx.beginPath();
   for (let i = 0; i < lanes.value.length; i++) {
     for (const offset of [0.05, 0.5, 0.95]) {
@@ -81,67 +78,160 @@ function paint() {
       ctx.lineTo(offset === 0.5 ? 8 : 4, y);
     }
   }
-  ctx.strokeStyle = style.getPropertyValue("--line-strong");
   ctx.stroke();
+  paint();
+}
 
+let head = 0;
+function paint() {
+  const ctx = screen.value?.getContext("2d");
+  if (!active || !ctx || !width || !height || !lanes.value.length) return;
+  ctx.setTransform(grid.width / width, 0, 0, grid.height / height, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  ctx.drawImage(grid, 0, 0, width, height);
   ctx.lineJoin = ctx.lineCap = "round";
-  const dx = width / Math.max(1, props.displaySfreq * props.windowSeconds);
-  lanes.value.forEach(({ values, range, tone, clips }, i) => {
+  ctx.fillStyle = colors.danger;
+
+  const rows = props.samples;
+  const span = props.windowSeconds * props.displaySfreq;
+  const dx = width / span;
+  // end is exclusive. Use fractional x positions for sub-sample scrolling.
+  const right = rows.length - 1 + head - props.end;
+  const left = right - span;
+  const first = Math.max(0, Math.floor(left)), last = Math.ceil(right);
+  const laneHeight = height / lanes.value.length;
+  const limit = props.scale === "auto" ? Infinity : props.scale;
+  const live = props.online && !props.paused && !props.frozen;
+  lanes.value.forEach((lane, i) => {
+    const { index, motor } = lane;
+    // Peaks, clipping counts and automatic ranges belong to the *visible*
+    // samples only. Never include the playout buffer ahead of the cursor.
+    let peak: number | null = null, clips = 0;
+    for (let j = Math.max(0, Math.ceil(left)); j <= right && j < rows.length; j++) {
+      const magnitude = Math.abs(rows[j][index]);
+      if (!Number.isFinite(magnitude)) continue;
+      peak = Math.max(peak ?? 0, magnitude);
+      if (magnitude > limit) clips++;
+    }
+    lane.peak = peak;
+    lane.clips = clips;
+    const range = props.scale === "auto" ? 1.2 * Math.max(25, peak ?? 0) : limit;
+    lane.range = range;
+
+    const middle = (i + 0.5) * laneHeight;
+    const half = 0.45 * laneHeight;
     ctx.beginPath();
-    ctx.lineWidth = tone === "core" ? 1.55 : 1.25;
-    ctx.strokeStyle = style.getPropertyValue("--" + tone);
-    let start = true;
-    for (let j = 0; j < values.length; j++) {
-      const value = values[j];
-      if (!Number.isFinite(value)) { start = true; continue; }
-      const x = width - (values.length - 1 - j) * dx;
-      const y = (i + 0.5 - 0.45 * Math.max(-1, Math.min(1, value / range))) * laneHeight;
-      if (start) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-      start = false;
+    ctx.lineWidth = motor ? 1.5 : 1.25;
+    ctx.strokeStyle = props.bad[index] ? colors.danger : motor ? colors.motor : live ? colors.signal : colors.idle;
+    let connected = false;
+    let gaps: Path2D | undefined, gapStart: number | undefined;
+    for (let j = first; j <= last; j++) {
+      const x = (j - left) * dx;
+      const value = rows[j]?.[index];
+      if (!Number.isFinite(value)) {
+        gapStart ??= x;
+        connected = false;
+        continue;
+      }
+      if (gapStart !== undefined) {
+        gaps ??= new Path2D();
+        gaps.moveTo(gapStart, middle);
+        gaps.lineTo(x, middle);
+        gapStart = undefined;
+      }
+      const y = middle - half * Math.max(-1, Math.min(1, value / range));
+      if (connected) ctx.lineTo(x, y);
+      else ctx.moveTo(x, y);
+      if (Math.abs(value) > range) ctx.fillRect(Math.round(x - 2), Math.round(y - 1), 4, 2);
+      connected = true;
     }
     ctx.stroke();
-    if (clips) {
-      ctx.fillStyle = style.getPropertyValue("--danger");
-      values.forEach((value, j) => {
-        if (!Number.isFinite(value) || Math.abs(value) <= range) return;
-        const x = width - (values.length - 1 - j) * dx;
-        const y = (i + (value > 0 ? 0.05 : 0.95)) * laneHeight;
-        ctx.fillRect(Math.round(x - 2), Math.round(y - 1), 4, 2);
-      });
+    if (gapStart !== undefined) {
+      gaps ??= new Path2D();
+      gaps.moveTo(gapStart, middle);
+      gaps.lineTo(width, middle);
+    }
+    if (gaps) {
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = colors.gap;
+      ctx.setLineDash([3, 4]);
+      ctx.stroke(gaps);
+      ctx.setLineDash([]);
     }
   });
 }
-function schedule() {
-  if (!pending) pending = requestAnimationFrame(paint);
+
+let active = false;
+let pending = 0;
+let clock: ReturnType<typeof playout> | undefined;
+let observer: ResizeObserver;
+let resolution: MediaQueryList;
+
+function frame(now: number) {
+  pending = 0;
+  if (!active || !clock) return;
+  head = sampleAt(clock, now);
+  paint();
+  if (head < clock.limit) pending = requestAnimationFrame(frame);
+}
+function stop() {
+  cancelAnimationFrame(pending);
+  pending = 0;
+  clock = undefined;
+}
+function sync() {
+  if (!active) return;
+  if (props.frozen || props.paused || !props.samples.length) {
+    stop();
+    if (!props.frozen) head = props.end;
+    paint();
+    return;
+  }
+  clock = playout(props.end, props.displaySfreq, performance.now(), clock);
+  if (!pending) {
+    head = clock.start;
+    pending = requestAnimationFrame(frame);
+  }
 }
 function monitorResolution() {
   resolution = matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
   resolution.addEventListener("change", monitorResolution, { once: true });
-  schedule();
+  rebuildGrid();
 }
-watch([lanes, () => props.displaySfreq, () => props.windowSeconds], schedule, { flush: "post" });
-onMounted(() => {
-  observer = new ResizeObserver(schedule);
+function activate() {
+  if (active) return;
+  active = true;
+  observer = new ResizeObserver(rebuildGrid);
   observer.observe(screen.value!);
+  sync();
   monitorResolution();
-});
-onBeforeUnmount(() => {
+}
+function deactivate() {
+  active = false;
+  stop();
   observer.disconnect();
   resolution.removeEventListener("change", monitorResolution);
-  cancelAnimationFrame(pending);
+}
+watch([() => props.samples, () => props.frozen, () => props.paused, () => props.displaySfreq], sync);
+watch([() => lanes.value.length, () => props.windowSeconds, () => props.scale], rebuildGrid, { flush: "post" });
+watch([lanes, () => props.bad, () => props.online], () => {
+  if (active && !pending) paint();
 });
+onMounted(activate);
+onActivated(activate);
+onDeactivated(deactivate);
+onBeforeUnmount(deactivate);
 </script>
 
 <template>
   <div class="scope tabular" :style="{ minHeight: (lanes.length * 34 + 40) + 'px' }">
     <div class="plot">
       <canvas ref="screen" role="img" :aria-label="`脑电波形，${lanes.map(l => l.name).join('、')}，${scale === 'auto' ? '逐导自动量程' : '±' + scale + ' µV'}`" />
-      <div v-for="lane in lanes" :key="lane.name" class="lane" :class="[lane.tone, { clipping: lane.clips }]"
-        :title="`${lane.name} · ±${lane.range.toFixed(1)} µV${lane.tone === 'danger' ? ' · 信号异常' : ''}`">
+      <div v-for="lane in lanes" :key="lane.name" class="lane" :class="{ clipping: lane.clips }"
+        :title="`${lane.name} · ±${lane.range.toFixed(1)} µV${bad[lane.index] ? ' · 信号异常' : ''}`">
         <strong class="channel-label" :class="{ motor: lane.motor }">
           {{ lane.name }}
-          <i v-if="lane.tone === 'danger'" class="dot fault" role="img" aria-label="信号异常"></i>
+          <i v-if="bad[lane.index]" class="dot fault" role="img" aria-label="信号异常"></i>
         </strong>
         <span :class="{ clipped: lane.clips, placeholder: lane.peak === null }"><b v-if="lane.clips">削顶 {{ lane.clips }}</b>{{ lane.peak === null ? "—" : lane.peak.toFixed(1) }} <small v-if="lane.peak !== null">µV</small></span>
       </div>
@@ -155,8 +245,6 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .scope {
-  --core: var(--success);
-  --peripheral: var(--primary);
   --left: calc(44px + var(--scope-padding));
   --right: calc(92px + var(--scope-padding));
   position: relative;

@@ -16,12 +16,12 @@
   --placeholder: var(--muted);
   --line: #E2E8F0;
   --line-strong: #CBD5E1;
-  --primary: #1E5288;
-  --primary-hover: #173F69;
+  --primary: #0F4C81;
+  --primary-hover: #0A3963;
   --primary-soft: #E8F0FA;
   --success: #0F766E;
-  --completion-bar: #68A79C;
-  --completion-bar-active: var(--success);
+  --completion-bar: #AEC4DA;
+  --completion-bar-active: #6589AE;
   --amber: #B45309;
   --amber-soft: #FFF7ED;
   --danger: #B91C1C;
@@ -108,7 +108,7 @@ nav.nav-section { gap: 4px; padding: 16px 12px; }
   text-align: left;
 }
 .nav-item:hover, .text-action:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
-.nav-item.active, .text-action[aria-expanded=true], .segmented button.active {
+.nav-item.active, .segmented button.active {
   background: var(--primary-soft);
   border-color: var(--primary);
   color: var(--primary);
@@ -129,7 +129,6 @@ nav.nav-section { gap: 4px; padding: 16px 12px; }
   white-space: nowrap;
 }
 .text-action:disabled { color: var(--muted); }
-.sidebar-create-box { display: flex; flex-direction: column; gap: 8px; }
 .patient-picker summary, .patient-list-item {
   display: flex;
   align-items: center;
@@ -152,7 +151,6 @@ nav.nav-section { gap: 4px; padding: 16px 12px; }
 }
 .patient-list-item:hover, .patient-picker summary:hover { color: var(--primary); }
 .patient-list-item small { color: var(--muted); flex-basis: 100%; }
-.archive-toggle { padding: 4px 0; background: transparent; border: 0; color: var(--primary); }
 
 .sidebar-bottom {
   margin-top: auto;
@@ -186,10 +184,12 @@ nav.nav-section { gap: 4px; padding: 16px 12px; }
 
 .status-text { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-secondary); }
 .status-text.ok { color: var(--success); }
+.status-text.current { color: var(--primary); }
 .status-text.fault { color: var(--danger); }
 .status-text.warn { color: var(--amber); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); flex: none; }
 .dot.ok { background: var(--success); }
+.dot.current { background: var(--primary); }
 .dot.warn { background: var(--amber); }
 .dot.fault { background: var(--danger); }
 .protocol-note { margin: 0; overflow-wrap: anywhere; color: var(--ink-secondary); }
@@ -204,7 +204,7 @@ nav.nav-section { gap: 4px; padding: 16px 12px; }
 
 /* Controls */
 .btn, .input, .select {
-  height: 36px;
+  height: 34px;
   padding: 0 12px;
   border-radius: 4px;
   border: 1px solid var(--line-strong);
@@ -229,10 +229,53 @@ nav.nav-section { gap: 4px; padding: 16px 12px; }
 .btn-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
 .btn-primary:disabled { background: var(--surface-hover); color: var(--muted); border-color: var(--line-strong); }
 .input, .select { width: 100%; min-width: 0; }
+.input[type=number] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  background: var(--rail);
+}
 .input:hover:not(:disabled), .select:hover:not(:disabled) { border-color: var(--muted); }
 .input:focus, .select:focus { border-color: var(--primary); outline: 1px solid var(--primary); outline-offset: 0; }
 .label { display: block; font-weight: 500; color: var(--ink-secondary); margin-bottom: 8px; }
 select.select { appearance: auto; padding-inline: 8px; }
+
+/* Keep a generous hit area around the 2px track. The fill follows the
+   thumb's travel, which stops one radius short of each end. */
+input[type=range] {
+  --track-fill: clamp(0%, var(--fill, 0%), 100%);
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+  color: var(--primary);
+  background:
+    linear-gradient(to right, currentColor var(--track-fill), var(--line-strong) var(--track-fill))
+      center / calc(100% - 12px) 2px no-repeat;
+}
+input[type=range]:disabled { cursor: not-allowed; color: var(--muted); }
+input[type=range]::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2px solid currentColor;
+  transition: transform .15s var(--ease);
+}
+input[type=range]::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2px solid currentColor;
+  transition: transform .15s var(--ease);
+}
+input[type=range]:enabled:hover::-webkit-slider-thumb { transform: scale(1.16); }
+input[type=range]:enabled:hover::-moz-range-thumb { transform: scale(1.16); }
 
 .segmented {
   display: grid;
@@ -256,7 +299,7 @@ select.select { appearance: auto; padding-inline: 8px; }
 .segmented button.active { z-index: 1; }
 .segmented button:disabled:not(.active) { color: var(--muted); }
 .segmented button:focus-visible { z-index: 2; outline-offset: 0; }
-.page-heading .btn, .compact-toolbar .btn, .compact-toolbar .input, .compact-toolbar .select { height: 32px; }
+.compact-toolbar .btn:not(.btn-primary), .compact-toolbar .input, .compact-toolbar .select { height: 32px; }
 .compact-toolbar .segmented button { min-height: 32px; }
 
 .switch-track {
@@ -299,8 +342,6 @@ select.select { appearance: auto; padding-inline: 8px; }
 .session-phase > span { border-left: 1px solid var(--line); padding-left: 12px; font-weight: 500; }
 .session-actions > :first-child { flex: 1; margin: 0; }
 .session-actions .btn { min-width: 116px; }
-.session-actions .end-session:not(:disabled) { color: var(--danger); }
-.session-actions .end-session:hover:not(:disabled) { border-color: var(--danger); background: var(--danger-soft); }
 kbd { font-family: inherit; font-weight: 400; opacity: .85; }
 
 /* Separate channel identity from signal quality on the scope, table and diagnostics. */

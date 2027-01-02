@@ -13,7 +13,7 @@ import {
 const s = computed(() => live.value!);
 const current = computed(() => s.value.patient_id === patient.value?.patient_id);
 const phase = computed(() => current.value ? s.value.phase : 'idle');
-const tone = computed(() => !online.value ? 'fault' : s.value.paused ? 'warn' : s.value.running ? 'ok' : '');
+const tone = computed(() => !online.value ? 'fault' : s.value.paused ? 'warn' : s.value.running ? 'current' : '');
 const monitoring = ref(s.value.running || phase.value === 'complete');
 // Switch once on session entry. Later snapshots and pause/resume respect the operator's choice.
 watch(() => s.value.running ? s.value.session_id : null, id => {
@@ -47,9 +47,9 @@ const duration = computed(() => validTiming.value
 const sessionPlan = computed(() => current.value ? s.value.plan ?? undefined : undefined);
 const timing = computed(() => sessionPlan.value ?? plan);
 const blocks = computed(() => [
-  { label: 'EEG0 静息基线', detail: timing.value.pre_seconds + ' s' },
-  { label: 'MI-FES 运动想象与反馈', detail: timing.value.trials + ' 次' },
-  { label: 'EEG1 提取检查窗', detail: timing.value.post_seconds + ' s' }
+  { label: 'EEG0 静息基线', detail: timing.value.pre_seconds + ' s', seconds: timing.value.pre_seconds },
+  { label: 'MI-FES 训练', detail: timing.value.trials + ' 次', seconds: timing.value.trials * trialSeconds },
+  { label: 'EEG1 提取', detail: timing.value.post_seconds + ' s', seconds: timing.value.post_seconds }
 ]);
 const activeBlock = computed(() => {
   if (!s.value.running) return -1;
@@ -57,7 +57,8 @@ const activeBlock = computed(() => {
   if (phase.value === 'post_resting') return 2;
   return 1;
 });
-const mi = computed(() => online.value && current.value ? s.value.mi : undefined);
+const mi = computed(() => online.value && current.value && s.value.running && !s.value.paused && s.value.mi.valid
+  ? s.value.mi : undefined);
 const decoder = computed(() => sessionPlan.value?.decoder ?? (calibration.value.stats ? 'CSP + LDA' : 'ERD'));
 const events = computed(() => current.value ? [...s.value.events].reverse() : []);
 </script>
@@ -89,15 +90,7 @@ const events = computed(() => current.value ? [...s.value.events].reverse() : []
     </div>
   </header>
 
-  <div v-if="monitoring" class="phase-strip" aria-label="训练流程">
-    <div v-for="(block, i) in blocks" :key="block.label" :aria-current="activeBlock === i ? 'step' : undefined"
-      :class="{ done: phase === 'complete' || i < activeBlock }">
-      {{ block.label }} <small>{{ block.detail }}</small>
-    </div>
-    <progress :max="s.total || 1" :value="current ? s.elapsed : 0" aria-label="训练进度" />
-  </div>
-
-  <div class="workflow-grid training" :class="{ monitoring }">
+  <div class="workflow-grid training">
     <!-- Keep native form validation and the preview's WebGL context across mode changes. -->
     <form v-show="!monitoring" id="training-plan" @submit.prevent="control('start')" @invalid.capture="revealInvalidField">
       <fieldset :disabled="locked">
@@ -134,7 +127,7 @@ const events = computed(() => current.value ? [...s.value.events].reverse() : []
             <div v-for="p in params" class="param" :key="p.key">
               <label :for="p.key">{{ p.name }}</label>
               <input type="range" :min="p.min" :max="p.max" :step="p.step" v-model.number="fes[p.key]" :aria-label="p.name"
-                :style="{ '--fill': (fes[p.key] - p.min) / (p.max - p.min) * 100 + '%' }" />
+                :style="{ '--fill': p.max > p.min ? (fes[p.key] - p.min) / (p.max - p.min) * 100 + '%' : '0%' }" />
               <input class="input" type="number" :id="p.key" :min="p.min" :max="p.max" :step="p.step"
                 v-model.number="fes[p.key]" required />
               <small>{{ p.unit }}</small>
@@ -146,34 +139,28 @@ const events = computed(() => current.value ? [...s.value.events].reverse() : []
       <TrialTimingBar :phases="phases" :trial-seconds="trialSeconds" />
     </form>
 
-    <section class="hand-column">
-      <Hand3DStage :session="monitoring ? sessionPlan : undefined" v-slot="{ target, handName }">
-        <template v-if="monitoring">
-          <h2>{{ target?.name.split('（')[0] }}</h2>
-          <small>{{ handName }} · CH{{ target?.channel }}</small>
-        </template>
-        <h2 v-else>手势预览</h2>
-      </Hand3DStage>
-      <StimWaveformScope v-if="monitoring" class="live-waveform" live :command="sessionPlan?.fes" />
-      <dl v-else class="preview-caption">
-        <div>
-          <dt>当前患者</dt>
-          <dd v-if="patient">{{ patient.name }} · {{ patient.affected_side === 'left' ? '左侧' : '右侧' }}</dd>
-          <dd v-else>—</dd>
-        </div>
-        <div><dt>预计时长</dt><dd>{{ duration }}</dd></div>
-        <div><dt>目标通道</dt><dd v-if="gesture">CH{{ gesture.channel }} · {{ gesture.muscle }}</dd><dd v-else>—</dd></div>
-      </dl>
-    </section>
-
     <div v-if="monitoring" class="monitor-column">
-      <dl class="readouts" aria-label="意图解码">
+      <section class="phase-strip tabular" aria-label="训练流程">
+        <div class="phase-labels">
+          <span v-for="(block, i) in blocks" :key="block.label"
+            :aria-current="activeBlock === i ? 'step' : undefined">
+            {{ block.label }} <small>{{ block.detail }}</small>
+          </span>
+        </div>
+        <div v-if="sessionPlan || validTiming" class="timeline" role="progressbar" aria-label="训练进度"
+          :aria-valuemax="s.total || 1" :aria-valuenow="current ? s.elapsed : 0">
+          <span v-for="block in blocks" :key="block.label" :style="{ flexGrow: block.seconds }" />
+          <i :style="{ width: current && s.total ? (100 * s.elapsed / s.total) + '%' : '0%' }" />
+        </div>
+      </section>
+
+      <dl class="readouts tabular" :class="{ valid: !!mi }" aria-label="意图解码">
         <div>
           <dt>意图置信度</dt>
           <dd>
-            <strong class="confidence">{{ mi?.valid ? percent(mi.confidence) : '—' }}</strong>
+            <strong>{{ mi ? percent(mi.confidence) : '—' }}</strong>
             <div class="threshold-bar" aria-hidden="true">
-              <span :style="{ width: mi?.valid ? (mi.confidence * 100) + '%' : '0%' }"></span>
+              <span :style="{ width: mi ? (mi.confidence * 100) + '%' : '0%' }"></span>
               <i :style="{ left: (config!.tau_mi * 100) + '%' }"></i>
             </div>
           </dd>
@@ -181,7 +168,7 @@ const events = computed(() => current.value ? [...s.value.events].reverse() : []
         <div>
           <dt>对侧 ERD</dt>
           <dd>
-            <strong>{{ mi?.valid ? mi.erd_db.toFixed(1) : '—' }} <small>dB</small></strong>
+            <strong>{{ mi ? mi.erd_db.toFixed(1) : '—' }} <small>dB</small></strong>
             <small>{{ (sessionPlan?.affected_side ?? patient?.affected_side) === 'left' ? 'C4' : 'C3' }} · {{ decoder }}</small>
           </dd>
         </div>
@@ -206,6 +193,26 @@ const events = computed(() => current.value ? [...s.value.events].reverse() : []
         <small v-else>暂无事件</small>
       </section>
     </div>
+
+    <section class="hand-column">
+      <Hand3DStage :session="monitoring ? sessionPlan : undefined" v-slot="{ target, handName }">
+        <template v-if="monitoring">
+          <h2>{{ target?.name.split('（')[0] }}</h2>
+          <small>{{ handName }} · CH{{ target?.channel }}</small>
+        </template>
+        <h2 v-else>3D 手势预览</h2>
+      </Hand3DStage>
+      <StimWaveformScope v-if="monitoring" class="live-waveform" live :command="sessionPlan?.fes" />
+      <dl v-else class="preview-caption">
+        <div>
+          <dt>当前患者</dt>
+          <dd v-if="patient">{{ patient.name }} · {{ patient.affected_side === 'left' ? '左侧' : '右侧' }}</dd>
+          <dd v-else>—</dd>
+        </div>
+        <div><dt>预计时长</dt><dd>{{ duration }}</dd></div>
+        <div><dt>目标通道</dt><dd v-if="gesture">CH{{ gesture.channel }} · {{ gesture.muscle }}</dd><dd v-else>—</dd></div>
+      </dl>
+    </section>
   </div>
 </template>
 
@@ -236,21 +243,29 @@ const events = computed(() => current.value ? [...s.value.events].reverse() : []
 dl, dd { margin: 0; }
 .hand-column, .monitor-column { display: grid; }
 .hand-column {
-  grid-template-rows: minmax(230px, 1fr) auto;
+  /* The hand occupies the same rectangle in both modes. */
+  grid-column: 2;
+  grid-row: 1;
+  grid-template-rows: minmax(230px, 1fr) clamp(156px, 26cqh, 194px);
   gap: var(--space);
   border-left: 1px solid var(--line);
 }
-.preview-caption { display: grid; grid-template-columns: 1fr auto; gap: 12px 20px; }
-.preview-caption > div { display: flex; gap: 12px; }
-.preview-caption > div:last-child { grid-column: 1 / -1; }
+.preview-caption { display: grid; grid-template-rows: repeat(3, 1fr); }
+.preview-caption > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-top: 1px solid var(--line);
+}
 .preview-caption dt { flex: none; }
-.preview-caption dd { overflow-wrap: anywhere; font-weight: 500; }
+.preview-caption dd { text-align: right; overflow-wrap: anywhere; font-weight: 500; }
 
 /* The prescription scrolls independently, keeping the preview and header in view. */
 #training-plan {
-  --section-space: clamp(8px, 6cqh - 26px, 24px);
+  --section-space: clamp(6px, 6cqh - 28px, 23px);
   --section-gap: clamp(6px, 3cqh - 10px, 14px);
-  --control-height: clamp(28px, 4cqh + 5px, 36px);
+  --control-height: clamp(28px, 4cqh + 4px, 34px);
 }
 fieldset { min-width: 0; padding: 0; border: 0; margin: 0; }
 fieldset section { display: grid; gap: var(--section-gap); }
@@ -275,6 +290,7 @@ fieldset section + section, .timing {
   font-weight: 500;
 }
 .gesture-options small { font-weight: 400; }
+.gesture-options label:has(:checked) small { color: var(--primary); font-weight: 500; }
 .gesture-options input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; }
 .gesture-options input:enabled { cursor: pointer; }
 .gesture-options label:has(:enabled):hover { border-color: var(--primary); }
@@ -291,81 +307,36 @@ fieldset section + section, .timing {
 .input, .select { height: var(--control-height); }
 .stimulation { display: grid; gap: clamp(4px, 2cqh - 8px, 8px); }
 .param { display: grid; grid-template-columns: 40px 1fr 76px 22px; gap: 12px; align-items: center; }
-.param input[type=range] {
-  width: 100%;
-  min-width: 0;
-  height: 28px;
-  margin: 0;
-  cursor: pointer;
-  color: var(--primary);
-}
-.param input:disabled { color: var(--muted); cursor: not-allowed; }
-@supports selector(input::-webkit-slider-thumb) {
-  .param input[type=range] {
-    appearance: none;
-    background: linear-gradient(to right, currentColor var(--fill), var(--line) var(--fill)) center / 100% 3px no-repeat;
-  }
-  .param input::-webkit-slider-thumb {
-    appearance: none;
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: currentColor;
-  }
-}
-.param .input { padding-inline: 8px; text-align: right; }
-@container workflow (max-height: 720px) {
-  #training-plan .pulse { height: 68px; }
-}
+.param .input { padding-inline: 8px; }
 
-/* Three protocol blocks share one sample-clock progress rule. */
-.phase-strip {
-  flex: none;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  width: 100%;
-  max-width: 1440px;
-  margin-inline: auto;
+/* Label widths stay readable even for one-second blocks. The track uses
+   actual durations and the playhead follows the bridge's elapsed ticks. */
+.phase-strip { display: grid; gap: 10px; padding-block: 4px; }
+.phase-labels { display: flex; justify-content: space-between; color: var(--ink-secondary); }
+.phase-labels span { display: flex; gap: 6px; align-items: baseline; }
+.phase-labels [aria-current] { color: var(--primary); font-weight: 600; }
+.phase-labels small { font-weight: 400; }
+.timeline { display: flex; position: relative; height: 4px; background: var(--line); }
+.timeline span { flex-basis: 0; position: relative; }
+.timeline span:nth-child(2) { background: var(--line-strong); }
+.timeline span + span::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 -1px;
+  width: 2px;
+  z-index: 1;
+  background: var(--surface);
 }
-.phase-strip > div {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding-block: clamp(10px, 1.8vh, 16px);
-  color: var(--muted);
-}
-.phase-strip > div::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong); }
-.phase-strip .done::before { background: var(--success); }
-.phase-strip [aria-current] { color: var(--primary); font-weight: 600; }
-.phase-strip [aria-current]::before { background: var(--primary); }
-.phase-strip small { font-weight: 400; color: var(--muted); }
-.phase-strip progress {
-  grid-column: 1 / -1;
-  appearance: none;
-  border: 0;
-  background: var(--line);
-  width: 100%;
-  height: 2px;
-}
-progress::-webkit-progress-bar { background: var(--line); }
-progress::-webkit-progress-value { background: var(--primary); }
-progress::-moz-progress-bar { background: var(--primary); }
+.timeline i { position: absolute; inset: 0 auto 0 0; background: var(--primary); }
 
-.monitoring { grid-template-columns: minmax(0, .96fr) minmax(0, 1.04fr); }
-.monitoring .hand-column {
-  border-left: 0;
-  grid-template-rows: minmax(230px, 1fr) clamp(146px, 27cqh, 208px);
-}
 .live-waveform, .event-log, .monitor-column .live-chart {
   border-top: 1px solid var(--line);
   padding-top: var(--space);
 }
 .live-waveform { min-height: 0; }
 .monitor-column {
-  border-left: 1px solid var(--line);
   gap: var(--space);
-  grid-template-rows: auto minmax(156px, 1fr) minmax(128px, 1.2fr);
+  grid-template-rows: auto auto minmax(156px, 1fr) minmax(128px, 1.2fr);
 }
 .readouts { display: grid; grid-template-columns: repeat(3, 1fr); }
 .readouts > div { padding-inline: var(--gutter); }
@@ -375,9 +346,9 @@ progress::-moz-progress-bar { background: var(--primary); }
 .readouts dd { display: grid; grid-template-rows: 36px 18px; gap: 6px; margin-top: 6px; align-items: center; }
 .readouts strong { font-size: var(--fs-title); line-height: 36px; font-weight: 600; white-space: nowrap; }
 .readouts small { font-weight: 400; white-space: nowrap; }
-.readouts .confidence { font-size: calc(var(--fs-title) * 1.4); color: var(--primary); }
+.readouts.valid strong { color: var(--success); }
 .threshold-bar { position: relative; height: 4px; background: var(--line); }
-.threshold-bar span { display: block; height: 100%; background: var(--primary); }
+.threshold-bar span { display: block; height: 100%; background: var(--success); }
 .threshold-bar i { position: absolute; top: -3px; width: 1px; height: 10px; background: var(--amber); }
 .event-log { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
 .event-list { overflow: auto; list-style: none; margin: 0; padding: 0; }
